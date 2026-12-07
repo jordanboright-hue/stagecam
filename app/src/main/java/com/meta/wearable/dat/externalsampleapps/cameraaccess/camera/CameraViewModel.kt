@@ -20,6 +20,7 @@ import android.app.Application
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Matrix
+import android.os.SystemClock
 import android.util.Log
 import android.view.Surface
 import androidx.exifinterface.media.ExifInterface
@@ -44,6 +45,7 @@ import com.meta.wearable.dat.core.types.Permission
 import com.meta.wearable.dat.core.types.PermissionStatus
 import com.meta.wearable.dat.externalsampleapps.cameraaccess.R
 import com.meta.wearable.dat.externalsampleapps.cameraaccess.stagecam.GallerySaver
+import com.meta.wearable.dat.externalsampleapps.cameraaccess.stagecam.StageAnalyzer
 import com.meta.wearable.dat.externalsampleapps.cameraaccess.stagecam.StageTimer
 import com.meta.wearable.dat.externalsampleapps.cameraaccess.stream.AudioInputHandler
 import com.meta.wearable.dat.externalsampleapps.cameraaccess.stream.HevcDecoder
@@ -82,6 +84,8 @@ class CameraViewModel(
     private const val KEYFRAME_WAIT_STEP_MS = 25L
     private const val KEYFRAME_WAIT_MAX_MS = 500L
     private const val SESSION_STOP_TIMEOUT_MS = 5_000L
+    // Rough time for the app's beep to come out of the glasses after it starts playing.
+    private const val BEEP_ROUTE_DELAY_S = 0.15
   }
 
   private class RecorderFrame(
@@ -135,6 +139,8 @@ class CameraViewModel(
   private var stageJob: Job? = null
   private var pendingRecordingName: String? = null
   private var pendingIsStage = false
+  // Seconds from the clip's start to when the app played the beep (null until the beep plays).
+  @Volatile private var pendingBeepOffset: Double? = null
 
   private var sessionStateJob: Job? = null
   private var sessionErrorJob: Job? = null
@@ -640,6 +646,7 @@ class CameraViewModel(
     pendingRecordingName =
         String.format(java.util.Locale.US, "Stage%02d_%s", stage, GallerySaver.timestamp())
     pendingIsStage = true
+    pendingBeepOffset = null
     _uiState.update { it.copy(stagePhase = StagePhase.STANDBY) }
     startVideoRecording(requestRecordAudioPermission)
     stageJob = viewModelScope.launch {
@@ -652,11 +659,31 @@ class CameraViewModel(
         if (videoRecorder.isRecording.value) stopVideoRecording()
         return@launch
       }
-      stageTimer.runStartSequence(callRoute = videoRecorder.audioActive.value)
+      val writeStart = SystemClock.elapsedRealtime()
+      val beepAt = stageTimer.runStartSequence(callRoute = videoRecorder.audioActive.value)
+      // The mic starts with the clip; add a little for the beep to reach the glasses over Bluetooth.
+      pendingBeepOffset = (beepAt - writeStart) / 1000.0 + BEEP_ROUTE_DELAY_S
       if (_uiState.value.isRecording) {
         _uiState.update { it.copy(stagePhase = StagePhase.RUNNING) }
       }
     }
+  }
+
+  private fun analyzeStage(name: String, clip: android.net.Uri, beepOffset: Double) {
+    _uiState.update { it.copy(stageResult = StageResultUi(name, null, analyzing = true)) }
+    viewModelScope.launch {
+      val app = getApplication<Application>()
+      val result = StageAnalyzer.analyze(app, clip, beepOffset)
+      if (result != null) StageAnalyzer.saveSummary(app, name, result)
+      _uiState.update {
+        if (it.stageResult?.name == name) it.copy(stageResult = StageResultUi(name, result))
+        else it
+      }
+    }
+  }
+
+  fun dismissStageResult() {
+    _uiState.update { it.copy(stageResult = null) }
   }
 
   fun changeStageNumber(delta: Int) {
@@ -700,6 +727,8 @@ class CameraViewModel(
     }
     val name = pendingRecordingName ?: "Video_${GallerySaver.timestamp()}"
     val wasStage = pendingIsStage
+    val beepOffset = pendingBeepOffset
+    pendingBeepOffset = null
     pendingRecordingName = null
     pendingIsStage = false
     stageJob?.cancel()
@@ -721,6 +750,8 @@ class CameraViewModel(
                   else it.stageNumber,
           )
         }
+        // Time the stage from the clip's sound, only if the beep actually played.
+        if (wasStage && saved != null && beepOffset != null) analyzeStage(name, saved, beepOffset)
       }
       RecordingResult.NoRecording ->
           wearablesViewModel.setRecentError(

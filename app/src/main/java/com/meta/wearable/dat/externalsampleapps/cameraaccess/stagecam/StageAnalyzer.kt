@@ -1,0 +1,132 @@
+// StageAnalyzer - reads a saved stage clip's sound and times the stage
+//
+// Decodes the clip's audio track to mono samples, runs ShotDetector on it, and writes a text
+// summary next to the clip in Documents/StageCam.
+
+package com.meta.wearable.dat.externalsampleapps.cameraaccess.stagecam
+
+import android.content.ContentValues
+import android.content.Context
+import android.media.MediaCodec
+import android.media.MediaExtractor
+import android.media.MediaFormat
+import android.net.Uri
+import android.os.Environment
+import android.provider.MediaStore
+import android.util.Log
+import java.nio.ByteOrder
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+object StageAnalyzer {
+  private const val TAG = "StageCam:Analyzer"
+  private const val FOLDER = "StageCam"
+
+  /** Mono samples and their rate, or null if the clip has no sound. */
+  class Sound(val samples: FloatArray, val sampleRate: Int)
+
+  suspend fun analyze(context: Context, clip: Uri, beepHint: Double?): StageResult? =
+      withContext(Dispatchers.Default) {
+        val sound =
+            try {
+              decode(context, clip)
+            } catch (e: Exception) {
+              Log.w(TAG, "Couldn't read the clip's sound", e)
+              null
+            } ?: return@withContext null
+        ShotDetector.analyze(sound.samples, sound.sampleRate, beepHint)
+      }
+
+  fun decode(context: Context, uri: Uri): Sound? {
+    val extractor = MediaExtractor()
+    try {
+      extractor.setDataSource(context, uri, null)
+      val track =
+          (0 until extractor.trackCount).firstOrNull {
+            extractor.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true
+          } ?: return null
+      extractor.selectTrack(track)
+      val format = extractor.getTrackFormat(track)
+      val codec = MediaCodec.createDecoderByType(format.getString(MediaFormat.KEY_MIME)!!)
+      codec.configure(format, null, null, 0)
+      codec.start()
+      var rate = format.getInteger(MediaFormat.KEY_SAMPLE_RATE)
+      var channels = format.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+      var out = FloatArray(rate * 60)
+      var n = 0
+      val info = MediaCodec.BufferInfo()
+      var inputDone = false
+      try {
+        while (true) {
+          if (!inputDone) {
+            val inIdx = codec.dequeueInputBuffer(10_000)
+            if (inIdx >= 0) {
+              val buf = codec.getInputBuffer(inIdx)!!
+              val size = extractor.readSampleData(buf, 0)
+              if (size < 0) {
+                codec.queueInputBuffer(inIdx, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                inputDone = true
+              } else {
+                codec.queueInputBuffer(inIdx, 0, size, extractor.sampleTime, 0)
+                extractor.advance()
+              }
+            }
+          }
+          val outIdx = codec.dequeueOutputBuffer(info, 10_000)
+          when {
+            outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
+              rate = codec.outputFormat.getInteger(MediaFormat.KEY_SAMPLE_RATE)
+              channels = codec.outputFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+            }
+            outIdx >= 0 -> {
+              val buf = codec.getOutputBuffer(outIdx)!!
+              buf.position(info.offset)
+              buf.limit(info.offset + info.size)
+              val shorts = buf.order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
+              val frames = shorts.remaining() / channels
+              if (n + frames > out.size) out = out.copyOf(maxOf(out.size * 2, n + frames))
+              for (i in 0 until frames) {
+                var s = 0f
+                for (c in 0 until channels) s += shorts.get(i * channels + c)
+                out[n++] = s / channels / 32768f
+              }
+              codec.releaseOutputBuffer(outIdx, false)
+              if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) break
+            }
+          }
+        }
+      } finally {
+        codec.stop()
+        codec.release()
+      }
+      return if (n == 0) null else Sound(out.copyOf(n), rate)
+    } finally {
+      extractor.release()
+    }
+  }
+
+  /** Saves the summary as Documents/StageCam/<name>.txt. */
+  suspend fun saveSummary(context: Context, name: String, result: StageResult): Uri? =
+      withContext(Dispatchers.IO) {
+        val resolver = context.contentResolver
+        val values =
+            ContentValues().apply {
+              put(MediaStore.MediaColumns.DISPLAY_NAME, "$name.txt")
+              put(MediaStore.MediaColumns.MIME_TYPE, "text/plain")
+              put(
+                  MediaStore.MediaColumns.RELATIVE_PATH,
+                  "${Environment.DIRECTORY_DOCUMENTS}/$FOLDER",
+              )
+            }
+        try {
+          val target =
+              resolver.insert(MediaStore.Files.getContentUri("external"), values)
+                  ?: return@withContext null
+          resolver.openOutputStream(target)?.use { it.write(result.summary(name).toByteArray()) }
+          target
+        } catch (e: Exception) {
+          Log.w(TAG, "Couldn't save the stage summary", e)
+          null
+        }
+      }
+}

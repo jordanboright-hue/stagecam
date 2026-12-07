@@ -207,6 +207,12 @@ fun CameraScreen(
       )
     }
 
+    StageResultCard(
+        stage = ui.stageResult,
+        onDismiss = cameraViewModel::dismissStageResult,
+        modifier = Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 120.dp, start = 12.dp, end = 12.dp),
+    )
+
     if (ui.showCameraPermissionRedirectConfirm) {
       AlertDialog(
           onDismissRequest = { cameraViewModel.cancelCameraPermissionRedirect() },

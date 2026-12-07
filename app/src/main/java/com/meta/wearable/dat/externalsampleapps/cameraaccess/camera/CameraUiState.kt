@@ -25,6 +25,16 @@ sealed interface CapturePreview {
   data class Video(val uri: Uri) : CapturePreview
 }
 
+/**
+ * StageCam: a finished stage's times. [result] is null while [analyzing], or if the clip had no
+ * sound to time.
+ */
+data class StageResultUi(
+    val name: String,
+    val result: com.meta.wearable.dat.externalsampleapps.cameraaccess.stagecam.StageResult?,
+    val analyzing: Boolean = false,
+)
+
 /** StageCam: where the stage start sequence is. */
 enum class StagePhase {
   IDLE,
@@ -61,6 +71,8 @@ data class CameraUiState(
     val stagePhase: StagePhase = StagePhase.IDLE,
     // StageCam: short confirmation after a capture is saved to the gallery.
     val savedMessage: String? = null,
+    // StageCam: times for the stage just saved.
+    val stageResult: StageResultUi? = null,
 ) {
   /** A session exists and is connected (or connecting); a stream can be started. */
   val hasSession: Boolean
