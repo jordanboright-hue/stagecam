@@ -69,6 +69,8 @@ data class CameraUiState(
     // StageCam: stage mode.
     val stageNumber: Int = 1,
     val stagePhase: StagePhase = StagePhase.IDLE,
+    // StageCam: speak "Shooter ready / Standby" before the random delay and beep.
+    val stageVoicePrompt: Boolean = true,
     // StageCam: short confirmation after a capture is saved to the gallery.
     val savedMessage: String? = null,
     // StageCam: times for the stage just saved.

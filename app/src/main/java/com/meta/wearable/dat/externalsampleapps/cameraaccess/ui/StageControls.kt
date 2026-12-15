@@ -19,6 +19,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.RecordVoiceOver
+import androidx.compose.material.icons.filled.VoiceOverOff
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -28,6 +32,8 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -43,10 +49,11 @@ private val StageAmber = Color(0xFFF9A825)
 private val StageRed = Color(0xFFC62828)
 
 /**
- * [−] Stage 03 [+]  [ Start stage ]
+ * [−] Stage 03 [+]  [voice]  [ Start stage ]
  *
  * Start stage begins recording, then plays "Shooter ready… Standby… beep" through the glasses. Tap
- * again to stop; the clip is saved as Stage03_<time>.mp4 and the stage number advances.
+ * again to stop; the clip is saved as Stage03_<time>.mp4 and the stage number advances. The voice
+ * button turns the spoken prompt off, leaving just the random delay and beep.
  */
 @Composable
 fun StageRow(
@@ -54,6 +61,7 @@ fun StageRow(
     onStageMinus: () -> Unit,
     onStagePlus: () -> Unit,
     onToggleStage: () -> Unit,
+    onToggleVoicePrompt: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
   val idle = ui.stagePhase == StagePhase.IDLE
@@ -74,6 +82,7 @@ fun StageRow(
         fontWeight = FontWeight.SemiBold,
     )
     SmallRoundButton("+", numberEditable, onStagePlus)
+    VoicePromptButton(on = ui.stageVoicePrompt, enabled = idle, onClick = onToggleVoicePrompt)
 
     val (label, color) =
         when (ui.stagePhase) {
@@ -116,6 +125,35 @@ private fun SmallRoundButton(text: String, enabled: Boolean, onClick: () -> Unit
         color = Color.White.copy(alpha = if (enabled) 1f else 0.45f),
         fontSize = 20.sp,
         fontWeight = FontWeight.Bold,
+    )
+  }
+}
+
+/** Voice prompt on/off. Off skips "Shooter ready / Standby"; the random delay and beep still play. */
+@Composable
+private fun VoicePromptButton(on: Boolean, enabled: Boolean, onClick: () -> Unit) {
+  Box(
+      modifier =
+          Modifier.size(36.dp)
+              .clip(CircleShape)
+              .background(
+                  if (on) Color.White.copy(alpha = if (enabled) 0.18f else 0.08f)
+                  else StageRed.copy(alpha = if (enabled) 0.75f else 0.3f),
+              )
+              .clickable(
+                  enabled = enabled,
+                  onClickLabel = if (on) "Turn voice prompt off" else "Turn voice prompt on",
+                  onClick = onClick,
+              )
+              .semantics { stateDescription = if (on) "Voice prompt on" else "Voice prompt off" }
+              .testTag("voice_prompt_button"),
+      contentAlignment = Alignment.Center,
+  ) {
+    Icon(
+        imageVector = if (on) Icons.Filled.RecordVoiceOver else Icons.Filled.VoiceOverOff,
+        contentDescription = "Voice prompt",
+        tint = Color.White.copy(alpha = if (enabled) 1f else 0.45f),
+        modifier = Modifier.size(20.dp),
     )
   }
 }

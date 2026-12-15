@@ -183,6 +183,7 @@ fun CameraScreen(
           onToggleStage = { cameraViewModel.toggleStage(onRequestRecordAudioPermission) },
           onStageMinus = { cameraViewModel.changeStageNumber(-1) },
           onStagePlus = { cameraViewModel.changeStageNumber(1) },
+          onToggleVoicePrompt = cameraViewModel::toggleStageVoicePrompt,
           onUpdateFirmware = { activity?.let { wearablesViewModel.openFirmwareUpdate(it) } },
           onUpdateDATApp = {
             if (activity?.let { wearablesViewModel.openDATGlassesAppUpdate(it) } == true) {
@@ -478,6 +479,7 @@ private fun BottomBar(
     onToggleStage: () -> Unit,
     onStageMinus: () -> Unit,
     onStagePlus: () -> Unit,
+    onToggleVoicePrompt: () -> Unit,
     onUpdateFirmware: () -> Unit,
     onUpdateDATApp: () -> Unit,
     showStartStream: Boolean,
@@ -515,6 +517,7 @@ private fun BottomBar(
           onStageMinus = onStageMinus,
           onStagePlus = onStagePlus,
           onToggleStage = onToggleStage,
+          onToggleVoicePrompt = onToggleVoicePrompt,
       )
       CaptureRow(
           ui = ui,

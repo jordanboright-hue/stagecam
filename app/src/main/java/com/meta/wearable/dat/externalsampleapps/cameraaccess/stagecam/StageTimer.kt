@@ -1,6 +1,7 @@
 // StageTimer - USPSA-style start signal played through the glasses' speakers
 //
 // Sequence: "Shooter ready" -> pause -> "Standby" -> random delay -> beep.
+// With the voice prompt turned off it is just: random delay -> beep.
 // Audio follows Android's current output route. With the glasses connected over Bluetooth and the
 // glasses mic recording (call-style HFP route), we use voice-communication attributes so the
 // prompts go to the glasses instead of the phone speaker.
@@ -73,16 +74,20 @@ class StageTimer(context: Context) {
 
   /**
    * Runs the full start sequence. Returns the [SystemClock.elapsedRealtime] of the beep, or null if
-   * cancelled. [callRoute] should be true while the glasses mic is recording.
+   * cancelled. [callRoute] should be true while the glasses mic is recording. With [voicePrompt]
+   * off, the spoken "Shooter ready" / "Standby" is skipped and only the random delay and beep play.
    */
   suspend fun runStartSequence(
       callRoute: Boolean,
+      voicePrompt: Boolean = true,
       minDelayMs: Long = 1_000L,
       maxDelayMs: Long = 4_000L,
   ): Long {
-    speak("Shooter ready", callRoute)
-    delay(1_500L)
-    speak("Standby", callRoute)
+    if (voicePrompt) {
+      speak("Shooter ready", callRoute)
+      delay(1_500L)
+      speak("Standby", callRoute)
+    }
     delay(Random.nextLong(minDelayMs, maxDelayMs + 1))
     val beepAt = SystemClock.elapsedRealtime()
     beep(callRoute)

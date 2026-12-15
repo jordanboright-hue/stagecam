@@ -17,6 +17,7 @@
 package com.meta.wearable.dat.externalsampleapps.cameraaccess.camera
 
 import android.app.Application
+import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Matrix
@@ -86,6 +87,7 @@ class CameraViewModel(
     private const val SESSION_STOP_TIMEOUT_MS = 5_000L
     // Rough time for the app's beep to come out of the glasses after it starts playing.
     private const val BEEP_ROUTE_DELAY_S = 0.15
+    private const val PREF_VOICE_PROMPT = "stage_voice_prompt"
   }
 
   private class RecorderFrame(
@@ -136,6 +138,8 @@ class CameraViewModel(
 
   // StageCam: stage mode and gallery naming.
   private val stageTimer = StageTimer(application)
+  // Remembers the stage settings (voice prompt on/off) between app launches.
+  private val stagePrefs = application.getSharedPreferences("stagecam", Context.MODE_PRIVATE)
   private var stageJob: Job? = null
   private var pendingRecordingName: String? = null
   private var pendingIsStage = false
@@ -149,6 +153,9 @@ class CameraViewModel(
   private var streamErrorJob: Job? = null
 
   init {
+    _uiState.update {
+      it.copy(stageVoicePrompt = stagePrefs.getBoolean(PREF_VOICE_PROMPT, true))
+    }
     videoRecorder.setAudioInputHandler(audioInputHandler)
 
     // Drain recording frames off the preview thread.
@@ -660,7 +667,11 @@ class CameraViewModel(
         return@launch
       }
       val writeStart = SystemClock.elapsedRealtime()
-      val beepAt = stageTimer.runStartSequence(callRoute = videoRecorder.audioActive.value)
+      val beepAt =
+          stageTimer.runStartSequence(
+              callRoute = videoRecorder.audioActive.value,
+              voicePrompt = _uiState.value.stageVoicePrompt,
+          )
       // The mic starts with the clip; add a little for the beep to reach the glasses over Bluetooth.
       pendingBeepOffset = (beepAt - writeStart) / 1000.0 + BEEP_ROUTE_DELAY_S
       if (_uiState.value.isRecording) {
@@ -684,6 +695,14 @@ class CameraViewModel(
 
   fun dismissStageResult() {
     _uiState.update { it.copy(stageResult = null) }
+  }
+
+  /** Turns the spoken "Shooter ready / Standby" on or off. The random delay and beep always play. */
+  fun toggleStageVoicePrompt() {
+    if (_uiState.value.stagePhase != StagePhase.IDLE) return
+    val on = !_uiState.value.stageVoicePrompt
+    stagePrefs.edit().putBoolean(PREF_VOICE_PROMPT, on).apply()
+    _uiState.update { it.copy(stageVoicePrompt = on) }
   }
 
   fun changeStageNumber(delta: Int) {
