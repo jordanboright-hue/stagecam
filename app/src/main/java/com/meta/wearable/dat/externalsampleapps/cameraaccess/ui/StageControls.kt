@@ -172,6 +172,19 @@ fun StagePanel(
 
     if (!ui.stageExternalBeep) {
       AppBeepSettings(ui, editable, onSetDelay, onSetBeepVolume, onTestBeep)
+    } else {
+      // Same height as the App line, so the Start button doesn't jump when switching.
+      Box(modifier = Modifier.heightIn(min = 48.dp), contentAlignment = Alignment.CenterStart) {
+        if (ui.includeAudioInStream) {
+          Text("No voice or beep from the app. It listens for the RO's timer.", color = Dim, fontSize = 15.sp)
+        } else {
+          Text(
+              "The glasses mic is off. Turn it on in Camera tools so the timer's beep can be heard.",
+              color = StageAmber,
+              fontSize = 15.sp,
+          )
+        }
+      }
     }
 
     PrimaryButton(ui, hasActiveDevice, onStartStage, onConnect)
@@ -271,7 +284,7 @@ private fun BeepSourceToggle(external: Boolean, enabled: Boolean, onSet: (Boolea
       val selected = external == value
       Box(
           modifier =
-              Modifier.heightIn(min = 44.dp)
+              Modifier.heightIn(min = 48.dp)
                   .clip(RoundedCornerShape(11.dp))
                   .background(if (selected) StageGreen else Color.Transparent)
                   .clickable(enabled = enabled && !selected, role = Role.RadioButton) { onSet(value) }
@@ -320,7 +333,12 @@ private fun AppBeepSettings(
               activeTrackColor = StageGreen,
               inactiveTrackColor = Color.White.copy(alpha = 0.25f),
           )
-      Text(delayText + " after Standby", color = Color.White, fontSize = 15.sp)
+      // With the voice off nothing says "Standby", so the delay runs from the tap.
+      Text(
+          delayText + if (ui.stageVoicePrompt) " after \"Standby\"" else " after you tap Start",
+          color = Color.White,
+          fontSize = 15.sp,
+      )
       RangeSlider(
           value = (ui.stageDelayMinMs / 1000f)..(ui.stageDelayMaxMs / 1000f),
           onValueChange = { r ->
@@ -418,13 +436,23 @@ fun StageLockOverlay(ui: CameraUiState, onStop: () -> Unit, modifier: Modifier =
     if (running && beepAt != null) {
       RunningTimer(beepAt)
     } else {
-      Text("STANDBY", color = StageAmber, fontSize = 56.sp, fontWeight = FontWeight.ExtraBold)
+      Text(
+          if (external) "LISTENING" else "STANDBY",
+          color = StageAmber,
+          fontSize = 56.sp,
+          fontWeight = FontWeight.ExtraBold,
+      )
     }
     Spacer(Modifier.height(8.dp))
     Text(
         when {
           running -> "Recording"
-          external -> "Recording. Listening for the RO's timer beep."
+          // The clock here is only a guide: the times come from the clip either way.
+          external && !ui.includeAudioInStream ->
+              "Recording without sound. The glasses mic is off, so this stage can't be timed."
+          external ->
+              "Recording. Listening for the RO's timer beep. " +
+                  "If it isn't heard here, your times still come from the video."
           else -> "Recording. Wait for the beep."
         },
         color = Dim,
@@ -433,8 +461,10 @@ fun StageLockOverlay(ui: CameraUiState, onStop: () -> Unit, modifier: Modifier =
     )
     Spacer(Modifier.weight(1f))
     HoldButton(
-        label = if (running) "HOLD TO STOP" else "HOLD TO CANCEL",
-        color = if (running) StageRed else StageAmber,
+        // With the RO's timer the run counts even if the beep wasn't heard live, so stopping is
+        // never a cancel.
+        label = if (running || external) "HOLD TO STOP" else "HOLD TO CANCEL",
+        color = if (running || external) StageRed else StageAmber,
         onConfirm = onStop,
     )
     Spacer(Modifier.height(12.dp))
