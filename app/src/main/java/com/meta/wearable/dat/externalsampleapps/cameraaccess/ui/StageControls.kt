@@ -133,9 +133,12 @@ fun StagePanel(
       Text(
           text = stageLabel(ui.stageNumber),
           color = Color.White,
-          fontSize = 26.sp,
+          // Sized so this row, with the Voice switch, still fits a 360dp-wide phone.
+          fontSize = 24.sp,
           fontWeight = FontWeight.Bold,
-          modifier = Modifier.padding(horizontal = 14.dp),
+          maxLines = 1,
+          softWrap = false,
+          modifier = Modifier.padding(horizontal = 8.dp),
       )
       SmallRoundButton("+", "Next stage number", editable, onStagePlus)
       Spacer(Modifier.weight(1f))
@@ -147,7 +150,7 @@ fun StagePanel(
           fontSize = 17.sp,
           fontWeight = FontWeight.SemiBold,
       )
-      Spacer(Modifier.width(10.dp))
+      Spacer(Modifier.width(6.dp))
       Switch(
           checked = ui.stageVoicePrompt && !ui.stageExternalBeep,
           onCheckedChange = { onToggleVoicePrompt() },
@@ -372,7 +375,7 @@ private fun AppBeepSettings(
 private fun SmallRoundButton(text: String, description: String, enabled: Boolean, onClick: () -> Unit) {
   Box(
       modifier =
-          Modifier.size(48.dp)
+          Modifier.size(44.dp)
               .clip(CircleShape)
               .background(Color.White.copy(alpha = if (enabled) 0.22f else 0.08f))
               .clickable(enabled = enabled, onClickLabel = description, role = Role.Button, onClick = onClick),
