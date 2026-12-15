@@ -11,33 +11,36 @@
     <!-- Home Screen -->
     <string name="register_button_title" description="Connect App">Connect my glasses</string>
     <string name="home_redirect_message" description="Redirect message">You\'ll be redirected to the Meta AI app to confirm your connection.</string>
-    <string name="home_tip_session_title" description="Tip title about starting a session">Start a session</string>
-    <string name="home_tip_session" description="Tip about starting a session">Connect to your glasses to get started.</string>
-    <string name="home_tip_preview_title" description="Tip title about preview">Start preview</string>
-    <string name="home_tip_preview" description="Tip about preview">See the live camera feed from your glasses.</string>
-    <string name="home_tip_capture_title" description="Tip title about capture">Capture</string>
-    <string name="home_tip_capture" description="Tip about capture">Take photos and record video with audio.</string>
+    <string name="home_tip_session_title" description="Tip title about starting a session">Connect once</string>
+    <string name="home_tip_session" description="Tip about starting a session">Link your glasses to StageCam through the Meta AI app.</string>
+    <string name="home_tip_preview_title" description="Tip title about preview">Start a stage</string>
+    <string name="home_tip_preview" description="Tip about preview">One tap records your run with a standby and a start beep in your glasses.</string>
+    <string name="home_tip_capture_title" description="Tip title about capture">Get your times</string>
+    <string name="home_tip_capture" description="Tip about capture">Total time, shots and splits from the sound of each stage.</string>
     <string name="error_activity_unavailable" description="Error shown when registration is tapped but no activity is available">Can\'t open right now. Try again.</string>
 
     <!-- Camera Screen -->
     <string name="camera_access_icon_description" description="Camera Access icon description">Camera Access icon</string>
     <string name="live_preview" description="Live preview content description">Live preview</string>
     <string name="waiting_for_active_device" description="Waiting for active device message">Waiting for an active device</string>
-    <string name="status_session" description="Session status chip label">Session</string>
-    <string name="status_stream" description="Stream status chip label">Stream</string>
-    <string name="unregister_button_title" description="Disconnect App">Disconnect</string>
+    <string name="status_connected" description="Top bar status when the glasses are live">Glasses connected</string>
+    <string name="status_connecting" description="Top bar status while connecting">Connecting…</string>
+    <string name="status_ready" description="Top bar status when glasses are available but not connected">Glasses ready</string>
+    <string name="status_not_found" description="Top bar status when no glasses are available">Glasses not found</string>
+    <string name="menu_button" description="Content description for the menu button">Menu</string>
+    <string name="unregister_button_title" description="Disconnect App">Unlink glasses from StageCam</string>
 
     <!-- Placeholder states -->
     <string name="placeholder_put_on_glasses" description="Placeholder when no active device">Put on your glasses</string>
     <string name="placeholder_ready_title" description="Placeholder when ready to start a session">Ready</string>
-    <string name="placeholder_ready_subtitle" description="Placeholder subtitle when ready">Start a session to connect to your glasses.</string>
-    <string name="placeholder_session_started_title" description="Placeholder when session is started">Session started</string>
-    <string name="placeholder_session_started_subtitle" description="Placeholder subtitle when session is started">Start the preview to see the live camera feed.</string>
+    <string name="placeholder_ready_subtitle" description="Placeholder subtitle when ready">Tap Connect glasses to get started.</string>
+    <string name="placeholder_session_started_title" description="Placeholder when session is started">Almost ready</string>
+    <string name="placeholder_session_started_subtitle" description="Placeholder subtitle when session is started">Starting the live view from your glasses.</string>
     <string name="paused_title" description="Badge shown over the frozen preview when the glasses pause the stream">Paused</string>
     <string name="paused_subtitle" description="Instruction telling the user how to resume a paused stream">Tap your glasses to resume.</string>
 
     <!-- Capture controls -->
-    <string name="preview_label" description="Preview toggle label">Preview</string>
+    <string name="preview_label" description="Preview toggle label">Live view</string>
     <string name="start_preview" description="Start preview content description">Start preview</string>
     <string name="stop_preview" description="Stop preview content description">Stop preview</string>
     <string name="record_label" description="Record button label">Record</string>
@@ -46,7 +49,7 @@
     <string name="capture_photo" description="Capture photo content description">Capture photo</string>
     <string name="mic_on" description="Microphone on content description">Turn off microphone</string>
     <string name="mic_off" description="Microphone off content description">Turn on microphone</string>
-    <string name="start_session_button" description="Start session button">Start session</string>
+    <string name="start_session_button" description="Start session button">Connect glasses</string>
     <string name="end_session_button" description="End session button">End session</string>
 
     <!-- Update required -->
@@ -71,7 +74,7 @@
     <string name="close_preview" description="Close preview content description">Close</string>
 
     <!-- Camera errors -->
-    <string name="error_start_session_first" description="Error shown when previewing before a session is started">Start a session before previewing.</string>
+    <string name="error_start_session_first" description="Error shown when previewing before a session is started">Connect your glasses first.</string>
     <string name="error_session_retry_stop_timeout" description="Error shown when a session does not stop in time to retry">Couldn\'t stop the current session. Try again.</string>
     <string name="error_camera_permission_denied" description="Error shown when camera permission is denied">Camera permission denied</string>
     <string name="error_photo_capture_failed" description="Error shown when a photo capture fails">Couldn\'t capture photo. Try again.</string>

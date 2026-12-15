@@ -15,11 +15,11 @@
 package com.meta.wearable.dat.externalsampleapps.cameraaccess.ui
 
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.AndroidExternalSurface
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -31,7 +31,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -40,9 +39,9 @@ import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.LinkOff
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MicOff
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.Stop
@@ -52,10 +51,13 @@ import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -63,10 +65,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -120,8 +122,10 @@ fun CameraScreen(
   val ui by cameraViewModel.uiState.collectAsStateWithLifecycle()
   val wearablesUi by wearablesViewModel.uiState.collectAsStateWithLifecycle()
   val activity = LocalActivity.current
-  var showSettingsMenu by remember { mutableStateOf(false) }
+  var showMenu by remember { mutableStateOf(false) }
   var showStartStream by remember { mutableStateOf(false) }
+  var showTools by remember { mutableStateOf(false) }
+  var showStages by remember { mutableStateOf(false) }
 
   val requiredUpdate =
       when {
@@ -134,6 +138,19 @@ fun CameraScreen(
     if (ui.isDATAppUpdateRequired) showStartStream = false
   }
 
+  // StageCam: keep the screen awake while a stage runs, so the hold-to-stop button is there when
+  // the phone comes back out of the pocket.
+  val view = LocalView.current
+  DisposableEffect(ui.stageActive) {
+    view.keepScreenOn = ui.stageActive
+    onDispose { view.keepScreenOn = false }
+  }
+  // Back closes the stage list or times card, and does nothing while a stage runs.
+  BackHandler(enabled = showStages || ui.stageResult != null) {
+    if (ui.stageResult != null) cameraViewModel.dismissStageResult() else showStages = false
+  }
+  BackHandler(enabled = ui.stageActive) {}
+
   Box(modifier = modifier.fillMaxSize().background(Color.Black)) {
     PreviewBackground(
         ui = ui,
@@ -142,28 +159,25 @@ fun CameraScreen(
         onSurfaceChanged = cameraViewModel::setSurface,
     )
 
-    // Tap outside the open settings menu dismisses it.
-    if (showSettingsMenu) {
-      Box(
-          modifier =
-              Modifier.fillMaxSize().clickable(
-                  interactionSource = remember { MutableInteractionSource() },
-                  indication = null,
-              ) {
-                showSettingsMenu = false
-              },
-      )
-    }
-
     Column(modifier = Modifier.fillMaxSize()) {
       TopBar(
           ui = ui,
+          hasActiveDevice = wearablesUi.hasActiveDevice,
           isDisconnectEnabled = wearablesUi.registrationState == RegistrationState.REGISTERED,
-          showSettingsMenu = showSettingsMenu,
-          onToggleSettings = { showSettingsMenu = !showSettingsMenu },
+          showMenu = showMenu,
+          onToggleMenu = { showMenu = !showMenu },
+          onDismissMenu = { showMenu = false },
+          onConnect = {
+            showMenu = false
+            cameraViewModel.connect()
+          },
+          onEndSession = {
+            showMenu = false
+            cameraViewModel.endSession()
+          },
           onDisconnect = {
             activity?.let { wearablesViewModel.startUnregistration(it) }
-            showSettingsMenu = false
+            showMenu = false
           },
       )
 
@@ -173,9 +187,11 @@ fun CameraScreen(
           ui = ui,
           requiredUpdate = requiredUpdate,
           hasActiveDevice = wearablesUi.hasActiveDevice,
-          onStartSession = cameraViewModel::startSession,
-          onEndSession = cameraViewModel::endSession,
-          onStartPreview = cameraViewModel::startStreaming,
+          showTools = showTools || ui.isRecording,
+          onConnect = cameraViewModel::connect,
+          onShowStages = { showStages = true },
+          onToggleTools = { showTools = !showTools },
+          onStartPreview = cameraViewModel::connect,
           onStopPreview = cameraViewModel::stopStreaming,
           onCapturePhoto = cameraViewModel::capturePhoto,
           onToggleRecording = { cameraViewModel.toggleRecording(onRequestRecordAudioPermission) },
@@ -183,6 +199,7 @@ fun CameraScreen(
           onToggleStage = { cameraViewModel.toggleStage(onRequestRecordAudioPermission) },
           onStageMinus = { cameraViewModel.changeStageNumber(-1) },
           onStagePlus = { cameraViewModel.changeStageNumber(1) },
+          onToggleVoicePrompt = cameraViewModel::toggleStageVoicePrompt,
           onUpdateFirmware = { activity?.let { wearablesViewModel.openFirmwareUpdate(it) } },
           onUpdateDATApp = {
             if (activity?.let { wearablesViewModel.openDATGlassesAppUpdate(it) } == true) {
@@ -207,10 +224,24 @@ fun CameraScreen(
       )
     }
 
+    if (showStages && !ui.stageActive) {
+      StageListSheet(
+          stages = ui.stages,
+          onOpen = cameraViewModel::openStage,
+          onDismiss = { showStages = false },
+      )
+    }
+
     StageResultCard(
         stage = ui.stageResult,
         onDismiss = cameraViewModel::dismissStageResult,
-        modifier = Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 120.dp, start = 12.dp, end = 12.dp),
+        onMakeSplitsVideo = cameraViewModel::makeSplitsVideo,
+    )
+
+    // On top of everything: while a stage runs, only press-and-hold on its button does anything.
+    StageLockOverlay(
+        ui = ui,
+        onStop = { cameraViewModel.toggleStage(onRequestRecordAudioPermission) },
     )
 
     if (ui.showCameraPermissionRedirectConfirm) {
@@ -388,76 +419,105 @@ private fun StatusPlaceholder(
 
 // MARK: - Top bar
 
+/** One plain status line, and a menu holding the rarely-used session controls. */
 @Composable
 private fun TopBar(
     ui: CameraUiState,
+    hasActiveDevice: Boolean,
     isDisconnectEnabled: Boolean,
-    showSettingsMenu: Boolean,
-    onToggleSettings: () -> Unit,
+    showMenu: Boolean,
+    onToggleMenu: () -> Unit,
+    onDismissMenu: () -> Unit,
+    onConnect: () -> Unit,
+    onEndSession: () -> Unit,
     onDisconnect: () -> Unit,
 ) {
+  val status: String
+  val dotColor: Color
+  when {
+    ui.isStreaming -> {
+      status = stringResource(R.string.status_connected)
+      dotColor = AppColor.Green
+    }
+    ui.isPaused -> {
+      status = stringResource(R.string.paused_title)
+      dotColor = AppColor.Yellow
+    }
+    ui.hasSession -> {
+      status = stringResource(R.string.status_connecting)
+      dotColor = AppColor.Yellow
+    }
+    hasActiveDevice -> {
+      status = stringResource(R.string.status_ready)
+      dotColor = Color.Gray
+    }
+    else -> {
+      status = stringResource(R.string.status_not_found)
+      dotColor = Color.Gray
+    }
+  }
   Row(
       modifier =
           Modifier.fillMaxWidth()
               .background(TopScrimBrush)
               .statusBarsPadding()
-              .padding(horizontal = 20.dp, vertical = 16.dp),
-      verticalAlignment = Alignment.Top,
+              .padding(start = 20.dp, end = 8.dp, top = 8.dp, bottom = 16.dp),
+      verticalAlignment = Alignment.CenterVertically,
   ) {
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-      StatusChip(
-          label = stringResource(R.string.status_session),
-          value = ui.sessionStateText,
-          active = ui.isSessionActive,
-          present = ui.hasSession,
-      )
-      StatusChip(
-          label = stringResource(R.string.status_stream),
-          value = ui.streamStateText,
-          active = ui.isStreaming,
-          present = ui.hasStream,
-      )
-    }
+    Box(modifier = Modifier.size(11.dp).clip(CircleShape).background(dotColor))
+    Spacer(modifier = Modifier.width(9.dp))
+    Text(
+        text = status,
+        color = Color.White,
+        fontSize = 17.sp,
+        fontWeight = FontWeight.SemiBold,
+        modifier = Modifier.testTag("status_text"),
+    )
 
     Spacer(modifier = Modifier.weight(1f))
 
     Box {
-      // Pinned to TopEnd so it stays put when the Disconnect popover below widens this Box.
       Icon(
-          imageVector = Icons.Filled.LinkOff,
-          contentDescription = stringResource(R.string.unregister_button_title),
+          imageVector = Icons.Filled.MoreVert,
+          contentDescription = stringResource(R.string.menu_button),
           tint = Color.White,
           modifier =
-              Modifier.align(Alignment.TopEnd).size(28.dp).clickable(onClick = onToggleSettings),
+              Modifier.size(48.dp)
+                  .clip(CircleShape)
+                  .clickable(onClick = onToggleMenu)
+                  .padding(10.dp)
+                  .testTag("menu_button"),
       )
-      if (showSettingsMenu) {
-        SwitchButton(
-            label = stringResource(R.string.unregister_button_title),
+      DropdownMenu(expanded = showMenu, onDismissRequest = onDismissMenu) {
+        if (ui.hasSession) {
+          DropdownMenuItem(
+              text = { Text(stringResource(R.string.end_session_button)) },
+              onClick = onEndSession,
+              enabled = !ui.isBusy,
+              modifier = Modifier.testTag("end_session_button"),
+          )
+        } else {
+          DropdownMenuItem(
+              text = { Text(stringResource(R.string.start_session_button)) },
+              onClick = onConnect,
+              enabled = hasActiveDevice && !ui.isBusy,
+              modifier = Modifier.testTag("start_session_button"),
+          )
+        }
+        DropdownMenuItem(
+            text = { Text(stringResource(R.string.unregister_button_title)) },
             onClick = onDisconnect,
-            modifier = Modifier.align(Alignment.TopEnd).offset(y = 40.dp).width(150.dp),
-            isDestructive = true,
             enabled = isDisconnectEnabled,
+        )
+        // The SDK's own states, for troubleshooting.
+        Text(
+            text = "session: ${ui.sessionStateText} · stream: ${ui.streamStateText}",
+            fontSize = 12.sp,
+            fontFamily = FontFamily.Monospace,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
         )
       }
     }
-  }
-}
-
-@Composable
-private fun StatusChip(label: String, value: String, active: Boolean, present: Boolean) {
-  val dotColor = if (active) AppColor.Green else if (present) AppColor.Yellow else Color.Gray
-  Row(
-      verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(6.dp),
-  ) {
-    Box(modifier = Modifier.size(7.dp).clip(CircleShape).background(dotColor))
-    Text(
-        text = "$label: $value",
-        color = Color.White.copy(alpha = 0.85f),
-        fontSize = 12.sp,
-        fontWeight = FontWeight.Medium,
-        fontFamily = FontFamily.Monospace,
-    )
   }
 }
 
@@ -468,8 +528,10 @@ private fun BottomBar(
     ui: CameraUiState,
     requiredUpdate: RequiredUpdateType?,
     hasActiveDevice: Boolean,
-    onStartSession: () -> Unit,
-    onEndSession: () -> Unit,
+    showTools: Boolean,
+    onConnect: () -> Unit,
+    onShowStages: () -> Unit,
+    onToggleTools: () -> Unit,
     onStartPreview: () -> Unit,
     onStopPreview: () -> Unit,
     onCapturePhoto: () -> Unit,
@@ -478,6 +540,7 @@ private fun BottomBar(
     onToggleStage: () -> Unit,
     onStageMinus: () -> Unit,
     onStagePlus: () -> Unit,
+    onToggleVoicePrompt: () -> Unit,
     onUpdateFirmware: () -> Unit,
     onUpdateDATApp: () -> Unit,
     showStartStream: Boolean,
@@ -488,8 +551,8 @@ private fun BottomBar(
           Modifier.fillMaxWidth()
               .background(BottomScrimBrush)
               .navigationBarsPadding()
-              .padding(horizontal = 24.dp, vertical = 24.dp),
-      verticalArrangement = Arrangement.spacedBy(14.dp),
+              .padding(horizontal = 20.dp, vertical = 16.dp),
+      verticalArrangement = Arrangement.spacedBy(12.dp),
   ) {
     if (requiredUpdate != null) {
       UpdateRequiredMessage(requiredUpdate = requiredUpdate)
@@ -510,25 +573,29 @@ private fun BottomBar(
         )
       }
     } else {
-      StageRow(
-          ui = ui,
-          onStageMinus = onStageMinus,
-          onStagePlus = onStagePlus,
-          onToggleStage = onToggleStage,
-      )
-      CaptureRow(
-          ui = ui,
-          onStartPreview = onStartPreview,
-          onStopPreview = onStopPreview,
-          onCapturePhoto = onCapturePhoto,
-          onToggleRecording = onToggleRecording,
-          onToggleMic = onToggleMic,
-      )
-      AnchoredPrimaryButton(
+      // Photo, plain recording, mic and live view are secondary to Stage mode, so they stay out of
+      // the way until asked for.
+      if (showTools) {
+        CaptureRow(
+            ui = ui,
+            onStartPreview = onStartPreview,
+            onStopPreview = onStopPreview,
+            onCapturePhoto = onCapturePhoto,
+            onToggleRecording = onToggleRecording,
+            onToggleMic = onToggleMic,
+        )
+      }
+      StagePanel(
           ui = ui,
           hasActiveDevice = hasActiveDevice,
-          onStartSession = onStartSession,
-          onEndSession = onEndSession,
+          toolsShown = showTools,
+          onStageMinus = onStageMinus,
+          onStagePlus = onStagePlus,
+          onToggleVoicePrompt = onToggleVoicePrompt,
+          onStartStage = onToggleStage,
+          onConnect = onConnect,
+          onShowStages = onShowStages,
+          onToggleTools = onToggleTools,
       )
     }
   }
@@ -547,14 +614,14 @@ private fun CaptureRow(
   // excluded, so while paused the pill reverts to the (inert) start affordance instead of a live
   // stop button — the paused stream can't be torn down from here.
   val previewActive = ui.isStreaming || ui.isRecording || ui.streamState == StreamState.STOPPING
-  val previewDisabled =
-      if (previewActive) ui.isRecording || ui.isBusy else !ui.isSessionActive || ui.isBusy
+  // Starting the live view also starts a session if there isn't one yet.
+  val previewDisabled = if (previewActive) ui.isRecording || ui.isBusy else ui.isBusy
   val captureEnabled = ui.isStreaming
   val micEnabled = ui.isStreaming && !ui.isRecording
   val recordEnabled = ui.isStreaming || ui.isRecording
 
   Row(
-      modifier = Modifier.fillMaxWidth().alpha(if (ui.hasSession) 1f else 0f),
+      modifier = Modifier.fillMaxWidth(),
       horizontalArrangement = Arrangement.spacedBy(10.dp),
       verticalAlignment = Alignment.CenterVertically,
   ) {
@@ -602,29 +669,6 @@ private fun CaptureRow(
         onClick = onToggleMic,
     )
   }
-}
-
-@Composable
-private fun AnchoredPrimaryButton(
-    ui: CameraUiState,
-    hasActiveDevice: Boolean,
-    onStartSession: () -> Unit,
-    onEndSession: () -> Unit,
-) {
-  // One persistent button so it holds a fixed Y — only its label/style/action change. Start needs
-  // an active device; End stays available mid-stream (the SDK cascades the stop), so only an
-  // in-flight transition disables it.
-  val hasSession = ui.hasSession
-  val enabled = if (hasSession) !ui.isBusy else !ui.isBusy && hasActiveDevice
-  SwitchButton(
-      label =
-          if (hasSession) stringResource(R.string.end_session_button)
-          else stringResource(R.string.start_session_button),
-      onClick = { if (hasSession) onEndSession() else onStartSession() },
-      modifier = Modifier.testTag(if (hasSession) "end_session_button" else "start_session_button"),
-      isDestructive = hasSession,
-      enabled = enabled,
-  )
 }
 
 @Composable

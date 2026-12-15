@@ -33,7 +33,21 @@ data class StageResultUi(
     val name: String,
     val result: com.meta.wearable.dat.externalsampleapps.cameraaccess.stagecam.StageResult?,
     val analyzing: Boolean = false,
+    /** The saved clip in the gallery, for making the splits video. */
+    val clip: Uri? = null,
+    val splitsVideo: SplitsVideoState = SplitsVideoState.Idle,
 )
+
+/** StageCam: making the copy of a stage clip with the timer and splits drawn on it. */
+sealed interface SplitsVideoState {
+  data object Idle : SplitsVideoState
+
+  data class Making(val percent: Int) : SplitsVideoState
+
+  data class Saved(val uri: Uri) : SplitsVideoState
+
+  data object Failed : SplitsVideoState
+}
 
 /** StageCam: where the stage start sequence is. */
 enum class StagePhase {
@@ -69,11 +83,24 @@ data class CameraUiState(
     // StageCam: stage mode.
     val stageNumber: Int = 1,
     val stagePhase: StagePhase = StagePhase.IDLE,
+    // StageCam: speak "Shooter ready / Standby" before the random delay and beep.
+    val stageVoicePrompt: Boolean = true,
     // StageCam: short confirmation after a capture is saved to the gallery.
     val savedMessage: String? = null,
-    // StageCam: times for the stage just saved.
-    val stageResult: StageResultUi? = null,
+    // StageCam: today's timed stages, newest first, and the one whose times are open.
+    val stages: List<StageResultUi> = emptyList(),
+    val openStageName: String? = null,
+    // StageCam: SystemClock.elapsedRealtime() of the beep, for the running timer.
+    val stageBeepAtMs: Long? = null,
 ) {
+  /** The stage whose times are showing, if any. */
+  val stageResult: StageResultUi?
+    get() = openStageName?.let { name -> stages.firstOrNull { it.name == name } }
+
+  /** A stage is in standby or running: the screen is locked to the hold-to-stop button. */
+  val stageActive: Boolean
+    get() = stagePhase != StagePhase.IDLE
+
   /** A session exists and is connected (or connecting); a stream can be started. */
   val hasSession: Boolean
     get() =

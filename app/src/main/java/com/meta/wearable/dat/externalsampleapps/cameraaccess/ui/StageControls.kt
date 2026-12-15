@@ -1,122 +1,376 @@
-// StageControls - StageCam's stage-mode row and "saved" toast
+// StageControls - StageCam's stage panel, pocket lock, times card and today's stages list
+//
+// Built for use at a match: one big button, large text, and while a stage runs the whole screen is
+// locked to a press-and-hold stop button so a phone in a pocket can't end the recording.
 
 package com.meta.wearable.dat.externalsampleapps.cameraaccess.ui
 
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.SystemClock
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.meta.wearable.dat.externalsampleapps.cameraaccess.camera.CameraUiState
+import com.meta.wearable.dat.externalsampleapps.cameraaccess.camera.SplitsVideoState
 import com.meta.wearable.dat.externalsampleapps.cameraaccess.camera.StagePhase
 import com.meta.wearable.dat.externalsampleapps.cameraaccess.camera.StageResultUi
+import com.meta.wearable.dat.externalsampleapps.cameraaccess.stagecam.StageLog
 import com.meta.wearable.dat.externalsampleapps.cameraaccess.stagecam.StageResult
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 private val StageGreen = Color(0xFF2E7D32)
 private val StageAmber = Color(0xFFF9A825)
 private val StageRed = Color(0xFFC62828)
+private val ConnectBlue = Color(0xFF0064E0)
+private val TimerYellow = Color(0xFFFFCF1A)
+private val CardBackground = Color(0xFF101216)
+private val Dim = Color.White.copy(alpha = 0.7f)
+
+// How long Stop has to be held, so a bump in a pocket can't end a stage.
+private const val HOLD_MS = 800
+
+private fun stageLabel(number: Int): String = String.format(java.util.Locale.US, "Stage %02d", number)
 
 /**
- * [−] Stage 03 [+]  [ Start stage ]
+ * The idle stage controls:
  *
- * Start stage begins recording, then plays "Shooter ready… Standby… beep" through the glasses. Tap
- * again to stop; the clip is saved as Stage03_<time>.mp4 and the stage number advances.
+ *     [−] Stage 03 [+]            Voice [on]
+ *     [            START STAGE            ]
+ *     Today's stages (4)       Camera tools
+ *
+ * The big button connects the glasses when they aren't live yet, so it is the only button needed.
  */
 @Composable
-fun StageRow(
+fun StagePanel(
     ui: CameraUiState,
+    hasActiveDevice: Boolean,
+    toolsShown: Boolean,
     onStageMinus: () -> Unit,
     onStagePlus: () -> Unit,
-    onToggleStage: () -> Unit,
+    onToggleVoicePrompt: () -> Unit,
+    onStartStage: () -> Unit,
+    onConnect: () -> Unit,
+    onShowStages: () -> Unit,
+    onToggleTools: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-  val idle = ui.stagePhase == StagePhase.IDLE
-  val canStart = ui.isStreaming && !ui.isRecording
-  val enabled = if (idle) canStart else true
-  val numberEditable = idle && !ui.isRecording
-
-  Row(
-      modifier = modifier.fillMaxWidth().alpha(if (ui.hasSession) 1f else 0f),
-      horizontalArrangement = Arrangement.spacedBy(10.dp),
-      verticalAlignment = Alignment.CenterVertically,
-  ) {
-    SmallRoundButton("−", numberEditable, onStageMinus)
-    Text(
-        text = String.format(java.util.Locale.US, "Stage %02d", ui.stageNumber),
-        color = Color.White,
-        fontSize = 16.sp,
-        fontWeight = FontWeight.SemiBold,
-    )
-    SmallRoundButton("+", numberEditable, onStagePlus)
-
-    val (label, color) =
-        when (ui.stagePhase) {
-          StagePhase.IDLE -> "Start stage" to StageGreen
-          StagePhase.STANDBY -> "Standby… (tap to cancel)" to StageAmber
-          StagePhase.RUNNING -> "Stop stage" to StageRed
-        }
-    Box(
-        modifier =
-            Modifier.weight(1f)
-                .height(50.dp)
-                .clip(RoundedCornerShape(percent = 50))
-                .background(color.copy(alpha = if (enabled) 0.9f else 0.3f))
-                .clickable(enabled = enabled, onClick = onToggleStage)
-                .testTag("stage_button"),
-        contentAlignment = Alignment.Center,
-    ) {
+  val editable = !ui.stageActive && !ui.isRecording
+  Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+      SmallRoundButton("−", "Previous stage number", editable, onStageMinus)
       Text(
-          text = label,
-          color = Color.White.copy(alpha = if (enabled) 1f else 0.5f),
-          fontSize = 15.sp,
+          text = stageLabel(ui.stageNumber),
+          color = Color.White,
+          fontSize = 26.sp,
           fontWeight = FontWeight.Bold,
+          modifier = Modifier.padding(horizontal = 14.dp),
+      )
+      SmallRoundButton("+", "Next stage number", editable, onStagePlus)
+      Spacer(Modifier.weight(1f))
+      Text("Voice", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+      Spacer(Modifier.width(10.dp))
+      Switch(
+          checked = ui.stageVoicePrompt,
+          onCheckedChange = { onToggleVoicePrompt() },
+          enabled = editable,
+          colors =
+              SwitchDefaults.colors(
+                  checkedThumbColor = Color.White,
+                  checkedTrackColor = StageGreen,
+                  uncheckedThumbColor = Color.White,
+                  uncheckedTrackColor = Color.White.copy(alpha = 0.2f),
+                  uncheckedBorderColor = Color.White.copy(alpha = 0.6f),
+              ),
+          modifier = Modifier.testTag("voice_prompt_button"),
+      )
+    }
+
+    PrimaryButton(ui, hasActiveDevice, onStartStage, onConnect)
+
+    Row(verticalAlignment = Alignment.CenterVertically) {
+      LinkButton(
+          text = "Today's stages (${ui.stages.size})",
+          onClick = onShowStages,
+          modifier = Modifier.testTag("todays_stages_button"),
+      )
+      Spacer(Modifier.weight(1f))
+      LinkButton(
+          text = if (toolsShown) "Hide camera tools" else "Camera tools",
+          onClick = onToggleTools,
+          modifier = Modifier.testTag("camera_tools_button"),
       )
     }
   }
 }
 
+/** Start stage when the glasses are live; otherwise it connects them or says what is needed. */
 @Composable
-private fun SmallRoundButton(text: String, enabled: Boolean, onClick: () -> Unit) {
+private fun PrimaryButton(
+    ui: CameraUiState,
+    hasActiveDevice: Boolean,
+    onStartStage: () -> Unit,
+    onConnect: () -> Unit,
+) {
+  val label: String
+  val color: Color
+  var action: (() -> Unit)? = null
+  var tag = "connect_button"
+  when {
+    ui.isRecording -> {
+      label = "RECORDING VIDEO"
+      color = Color.Gray
+    }
+    ui.isStreaming -> {
+      label = "START STAGE"
+      color = StageGreen
+      action = onStartStage
+      tag = "stage_button"
+    }
+    ui.isPaused -> {
+      label = "PAUSED · TAP YOUR GLASSES"
+      color = Color.Gray
+    }
+    ui.isBusy || ui.hasStream -> {
+      label = "CONNECTING…"
+      color = Color.Gray
+    }
+    hasActiveDevice || ui.hasSession -> {
+      label = "CONNECT GLASSES"
+      color = ConnectBlue
+      action = onConnect
+    }
+    else -> {
+      label = "PUT ON YOUR GLASSES"
+      color = Color.Gray
+    }
+  }
+  val onClick = action
   Box(
       modifier =
-          Modifier.size(36.dp)
+          Modifier.fillMaxWidth()
+              .height(88.dp)
+              .clip(RoundedCornerShape(24.dp))
+              .background(color.copy(alpha = if (onClick != null) 1f else 0.45f))
+              .clickable(enabled = onClick != null, role = Role.Button) { onClick?.invoke() }
+              .testTag(tag),
+      contentAlignment = Alignment.Center,
+  ) {
+    Text(
+        text = label,
+        color = Color.White.copy(alpha = if (onClick != null) 1f else 0.75f),
+        fontSize = 22.sp,
+        fontWeight = FontWeight.ExtraBold,
+        textAlign = TextAlign.Center,
+    )
+  }
+}
+
+@Composable
+private fun SmallRoundButton(text: String, description: String, enabled: Boolean, onClick: () -> Unit) {
+  Box(
+      modifier =
+          Modifier.size(48.dp)
               .clip(CircleShape)
-              .background(Color.White.copy(alpha = if (enabled) 0.18f else 0.08f))
-              .clickable(enabled = enabled, onClick = onClick),
+              .background(Color.White.copy(alpha = if (enabled) 0.22f else 0.08f))
+              .clickable(enabled = enabled, onClickLabel = description, role = Role.Button, onClick = onClick),
       contentAlignment = Alignment.Center,
   ) {
     Text(
         text = text,
         color = Color.White.copy(alpha = if (enabled) 1f else 0.45f),
-        fontSize = 20.sp,
+        fontSize = 26.sp,
         fontWeight = FontWeight.Bold,
     )
+  }
+}
+
+@Composable
+private fun LinkButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
+  Box(
+      modifier =
+          modifier
+              .heightIn(min = 48.dp)
+              .clip(RoundedCornerShape(12.dp))
+              .clickable(role = Role.Button, onClick = onClick)
+              .padding(horizontal = 8.dp),
+      contentAlignment = Alignment.Center,
+  ) {
+    Text(text, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+  }
+}
+
+/**
+ * Covers the whole screen while a stage is in standby or running. Every touch is swallowed except
+ * a press-and-hold on the stop button, so the phone can sit in a pocket.
+ */
+@Composable
+fun StageLockOverlay(ui: CameraUiState, onStop: () -> Unit, modifier: Modifier = Modifier) {
+  if (!ui.stageActive) return
+  val running = ui.stagePhase == StagePhase.RUNNING
+  Column(
+      modifier =
+          modifier
+              .fillMaxSize()
+              .background(Color.Black.copy(alpha = 0.85f))
+              // Swallow taps so nothing underneath can be pressed.
+              .pointerInput(Unit) { detectTapGestures {} }
+              .statusBarsPadding()
+              .navigationBarsPadding()
+              .padding(24.dp)
+              .testTag("stage_lock"),
+      horizontalAlignment = Alignment.CenterHorizontally,
+  ) {
+    Spacer(Modifier.weight(1f))
+    Text(
+        stageLabel(ui.stageNumber).uppercase(),
+        color = Dim,
+        fontSize = 22.sp,
+        fontWeight = FontWeight.SemiBold,
+    )
+    Spacer(Modifier.height(8.dp))
+    val beepAt = ui.stageBeepAtMs
+    if (running && beepAt != null) {
+      RunningTimer(beepAt)
+    } else {
+      Text("STANDBY", color = StageAmber, fontSize = 56.sp, fontWeight = FontWeight.ExtraBold)
+    }
+    Spacer(Modifier.height(8.dp))
+    Text(
+        if (running) "Recording" else "Recording. Wait for the beep.",
+        color = Dim,
+        fontSize = 17.sp,
+    )
+    Spacer(Modifier.weight(1f))
+    HoldButton(
+        label = if (running) "HOLD TO STOP" else "HOLD TO CANCEL",
+        color = if (running) StageRed else StageAmber,
+        onConfirm = onStop,
+    )
+    Spacer(Modifier.height(12.dp))
+    Text(
+        "The screen is locked while the stage runs.",
+        color = Dim,
+        fontSize = 15.sp,
+        textAlign = TextAlign.Center,
+    )
+  }
+}
+
+/** Time since the beep. The official time comes from the clip's sound once the stage is stopped. */
+@Composable
+private fun RunningTimer(beepAtMs: Long) {
+  var now by remember { mutableLongStateOf(SystemClock.elapsedRealtime()) }
+  LaunchedEffect(beepAtMs) {
+    while (true) {
+      now = SystemClock.elapsedRealtime()
+      delay(50L)
+    }
+  }
+  val seconds = (now - beepAtMs).coerceAtLeast(0L) / 1000.0
+  Text(
+      String.format(java.util.Locale.US, "%.1f", seconds),
+      color = TimerYellow,
+      fontSize = 84.sp,
+      fontWeight = FontWeight.Bold,
+      fontFamily = FontFamily.Monospace,
+  )
+}
+
+/** A button that only fires after being held for [HOLD_MS]; it fills up while held. */
+@Composable
+private fun HoldButton(label: String, color: Color, onConfirm: () -> Unit, modifier: Modifier = Modifier) {
+  val progress = remember { Animatable(0f) }
+  val confirm by rememberUpdatedState(onConfirm)
+  Box(
+      modifier =
+          modifier
+              .fillMaxWidth()
+              .height(128.dp)
+              .clip(RoundedCornerShape(28.dp))
+              .background(color.copy(alpha = 0.4f))
+              .drawBehind {
+                drawRect(color, size = Size(size.width * progress.value, size.height))
+              }
+              .pointerInput(Unit) {
+                detectTapGestures(
+                    onPress = {
+                      coroutineScope {
+                        val fill = launch {
+                          progress.animateTo(1f, tween(HOLD_MS, easing = LinearEasing))
+                          confirm()
+                        }
+                        tryAwaitRelease()
+                        fill.cancel()
+                        progress.snapTo(0f)
+                      }
+                    },
+                )
+              }
+              // Screen readers can't press and hold, so they get a plain activate action.
+              .semantics(mergeDescendants = true) {
+                role = Role.Button
+                onClick(label = label) {
+                  confirm()
+                  true
+                }
+              }
+              .testTag("stage_button"),
+      contentAlignment = Alignment.Center,
+  ) {
+    Text(label, color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.ExtraBold)
   }
 }
 
@@ -136,50 +390,152 @@ fun SavedToast(message: String?, onDismiss: () -> Unit, modifier: Modifier = Mod
               .clickable(onClick = onDismiss)
               .padding(horizontal = 16.dp, vertical = 10.dp),
   ) {
-    Text(text = message, color = Color.White, fontSize = 14.sp)
+    Text(text = message, color = Color.White, fontSize = 15.sp)
   }
 }
 
-private val TimerYellow = Color(0xFFFFCF1A)
+/** Dark backdrop for the times card and the stage list. Tapping it closes them. */
+@Composable
+private fun Backdrop(onDismiss: () -> Unit, alignment: Alignment, content: @Composable () -> Unit) {
+  Box(
+      modifier =
+          Modifier.fillMaxSize()
+              .background(Color.Black.copy(alpha = 0.6f))
+              .pointerInput(Unit) { detectTapGestures { onDismiss() } }
+              .statusBarsPadding()
+              .navigationBarsPadding()
+              .padding(12.dp),
+      contentAlignment = alignment,
+  ) {
+    content()
+  }
+}
 
 /**
- * The stage's times from the clip's sound: total time, shots, first shot, best split and every
- * split. Tap Close to dismiss.
+ * One stage's times from the clip's sound: total time, shots, first shot, best split and every
+ * split, with buttons to open or share the clip and to make the splits video.
  */
 @Composable
-fun StageResultCard(stage: StageResultUi?, onDismiss: () -> Unit, modifier: Modifier = Modifier) {
+fun StageResultCard(
+    stage: StageResultUi?,
+    onDismiss: () -> Unit,
+    onMakeSplitsVideo: () -> Unit,
+) {
   if (stage == null) return
-  Column(
+  val context = LocalContext.current
+  Backdrop(onDismiss, Alignment.Center) {
+    Column(
+        modifier =
+            Modifier.fillMaxWidth()
+                .clip(RoundedCornerShape(20.dp))
+                .background(CardBackground)
+                // Taps on the card itself don't close it.
+                .pointerInput(Unit) { detectTapGestures {} }
+                .verticalScroll(rememberScrollState())
+                .padding(18.dp)
+                .testTag("stage_result"),
+    ) {
+      Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            stageTitle(stage.name),
+            color = Color.White,
+            fontSize = 20.sp,
+            fontWeight = FontWeight.Bold,
+        )
+        Spacer(Modifier.width(10.dp))
+        Text(StageLog.timeOfDay(stage.name), color = Dim, fontSize = 16.sp)
+        Spacer(Modifier.weight(1f))
+        LinkButton("Close", onDismiss)
+      }
+      val r = stage.result
+      when {
+        stage.analyzing -> Message("Timing the stage…")
+        r == null -> Message("Couldn't time this stage: the clip has no sound. Keep the mic on to get times.")
+        r.beepAt == null -> Message("Couldn't find the beep, so there are no times.")
+        else -> ResultBody(r)
+      }
+      val clip = stage.clip
+      if (clip != null && !stage.analyzing) {
+        Row(
+            modifier = Modifier.padding(top = 14.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+          CardButton("Open clip", Modifier.weight(1f)) { openVideo(context, clip) }
+          CardButton("Share clip", Modifier.weight(1f)) { shareVideo(context, clip) }
+        }
+        if (r != null && r.beepAt != null && r.count > 0) {
+          SplitsVideoRow(stage.splitsVideo, onMakeSplitsVideo, context)
+        }
+      }
+    }
+  }
+}
+
+private fun stageTitle(name: String): String =
+    StageLog.stageNumber(name)?.let { stageLabel(it) } ?: name.substringBefore('_')
+
+@Composable
+private fun Message(text: String) {
+  Text(text, color = Color.White, fontSize = 17.sp, modifier = Modifier.padding(top = 8.dp))
+}
+
+/** The splits video: a button to make it, its progress, then buttons to open or share it. */
+@Composable
+private fun SplitsVideoRow(state: SplitsVideoState, onMake: () -> Unit, context: Context) {
+  Column(modifier = Modifier.padding(top = 10.dp).testTag("make_splits_video")) {
+    when (state) {
+      SplitsVideoState.Idle ->
+          CardButton("Make splits video", Modifier.fillMaxWidth(), highlight = true, onClick = onMake)
+      is SplitsVideoState.Making -> Message("Making splits video… ${state.percent}%")
+      SplitsVideoState.Failed ->
+          CardButton(
+              "Couldn't make the splits video. Tap to try again",
+              Modifier.fillMaxWidth(),
+              highlight = true,
+              onClick = onMake,
+          )
+      is SplitsVideoState.Saved -> {
+        Text("Splits video saved to Movies/StageCam", color = Dim, fontSize = 15.sp)
+        Row(
+            modifier = Modifier.padding(top = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+          CardButton("Open splits video", Modifier.weight(1f), highlight = true) {
+            openVideo(context, state.uri)
+          }
+          CardButton("Share splits video", Modifier.weight(1f), highlight = true) {
+            shareVideo(context, state.uri)
+          }
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun CardButton(
+    text: String,
+    modifier: Modifier = Modifier,
+    highlight: Boolean = false,
+    onClick: () -> Unit,
+) {
+  Box(
       modifier =
           modifier
-              .fillMaxWidth()
-              .clip(RoundedCornerShape(16.dp))
-              .background(Color(0xF0101216))
-              .padding(16.dp)
-              .testTag("stage_result"),
+              .heightIn(min = 52.dp)
+              .clip(RoundedCornerShape(14.dp))
+              .background(if (highlight) TimerYellow else Color.White.copy(alpha = 0.16f))
+              .clickable(role = Role.Button, onClick = onClick)
+              .padding(horizontal = 12.dp, vertical = 8.dp),
+      contentAlignment = Alignment.Center,
   ) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-      Text(stage.name.substringBefore('_'), color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-      Spacer(Modifier.weight(1f))
-      Text(
-          "Close",
-          color = Color.White.copy(alpha = 0.8f),
-          fontSize = 15.sp,
-          modifier = Modifier.clickable(onClick = onDismiss).padding(6.dp),
-      )
-    }
-    val r = stage.result
-    when {
-      stage.analyzing -> Text("Timing the stage…", color = Color.White, fontSize = 15.sp)
-      r == null ->
-          Text(
-              "Couldn't time this stage: the clip has no sound. Keep the mic on to get times.",
-              color = Color.White,
-              fontSize = 15.sp,
-          )
-      r.beepAt == null -> Text("Couldn't find the beep, so there are no times.", color = Color.White, fontSize = 15.sp)
-      else -> ResultBody(r)
-    }
+    Text(
+        text,
+        color = if (highlight) Color.Black else Color.White,
+        fontSize = 16.sp,
+        fontWeight = FontWeight.SemiBold,
+        textAlign = TextAlign.Center,
+    )
   }
 }
 
@@ -188,52 +544,51 @@ private fun ResultBody(r: StageResult) {
   Text(
       StageResult.fmt(r.total ?: 0.0),
       color = TimerYellow,
-      fontSize = 56.sp,
+      fontSize = 64.sp,
       fontWeight = FontWeight.Bold,
       fontFamily = FontFamily.Monospace,
   )
   Row {
-    Stat("SHOTS", r.count.toString())
-    Stat("FIRST", StageResult.fmt(r.firstShot))
-    Stat("BEST SPLIT", StageResult.fmt(r.bestSplit))
+    Stat("SHOTS", r.count.toString(), Modifier.weight(1f))
+    Stat("FIRST", StageResult.fmt(r.firstShot), Modifier.weight(1f))
+    Stat("BEST SPLIT", StageResult.fmt(r.bestSplit), Modifier.weight(1f))
   }
   if (!r.beepHeard) {
     Text(
         "The glasses didn't hear the beep, so times are from the app's beep and may be off by about 0.2 s.",
         color = StageAmber,
-        fontSize = 13.sp,
+        fontSize = 15.sp,
         modifier = Modifier.padding(top = 6.dp),
     )
   }
   if (r.count == 0) {
-    Text("No shots heard.", color = Color.White, fontSize = 15.sp, modifier = Modifier.padding(top = 6.dp))
+    Message("No shots heard.")
     return
   }
-  Column(modifier = Modifier.padding(top = 8.dp).heightIn(max = 220.dp).verticalScroll(rememberScrollState())) {
+  Column(modifier = Modifier.padding(top = 10.dp)) {
     Row {
-      val head = Color.White.copy(alpha = 0.6f)
-      Cell("#", 36, color = head)
-      Cell("TIME", 80, color = head)
-      Cell("SPLIT", 80, color = head)
+      Cell("#", 44, color = Dim)
+      Cell("TIME", 96, color = Dim)
+      Cell("SPLIT", 96, color = Dim)
     }
     val best = r.bestSplit
     r.shots.forEachIndexed { i, t ->
       val split = if (i == 0) null else t - r.shots[i - 1]
       val isBest = split != null && split == best && r.splits.size > 1
       Row {
-        Cell((i + 1).toString(), 36, mono = true)
-        Cell(StageResult.fmt(t), 80, mono = true)
-        Cell(StageResult.fmt(split), 80, mono = true, color = if (isBest) TimerYellow else Color.White)
+        Cell((i + 1).toString(), 44, mono = true)
+        Cell(StageResult.fmt(t), 96, mono = true)
+        Cell(StageResult.fmt(split), 96, mono = true, color = if (isBest) TimerYellow else Color.White)
       }
     }
   }
 }
 
 @Composable
-private fun Stat(label: String, value: String) {
-  Column(modifier = Modifier.width(104.dp)) {
-    Text(label, color = Color.White.copy(alpha = 0.6f), fontSize = 11.sp)
-    Text(value, color = Color.White, fontSize = 20.sp, fontFamily = FontFamily.Monospace)
+private fun Stat(label: String, value: String, modifier: Modifier = Modifier) {
+  Column(modifier = modifier) {
+    Text(label, color = Dim, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+    Text(value, color = Color.White, fontSize = 24.sp, fontFamily = FontFamily.Monospace)
   }
 }
 
@@ -242,8 +597,99 @@ private fun Cell(text: String, widthDp: Int, mono: Boolean = false, color: Color
   Text(
       text,
       color = color,
-      fontSize = 15.sp,
+      fontSize = 17.sp,
       fontFamily = if (mono) FontFamily.Monospace else FontFamily.Default,
-      modifier = Modifier.width(widthDp.dp).padding(vertical = 2.dp),
+      modifier = Modifier.width(widthDp.dp).padding(vertical = 3.dp),
   )
+}
+
+/** Today's timed stages, newest first. Tap one to see its times again. */
+@Composable
+fun StageListSheet(
+    stages: List<StageResultUi>,
+    onOpen: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+  Backdrop(onDismiss, Alignment.BottomCenter) {
+    Column(
+        modifier =
+            Modifier.fillMaxWidth()
+                .clip(RoundedCornerShape(20.dp))
+                .background(CardBackground)
+                .pointerInput(Unit) { detectTapGestures {} }
+                .padding(18.dp)
+                .testTag("todays_stages"),
+    ) {
+      Row(verticalAlignment = Alignment.CenterVertically) {
+        Text("Today's stages", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.weight(1f))
+        LinkButton("Close", onDismiss)
+      }
+      if (stages.isEmpty()) {
+        Message("No stages timed yet today. Each stage shows up here with its times once you stop it.")
+      }
+      Column(modifier = Modifier.heightIn(max = 440.dp).verticalScroll(rememberScrollState())) {
+        stages.forEach { stage ->
+          Row(
+              modifier =
+                  Modifier.fillMaxWidth()
+                      .heightIn(min = 60.dp)
+                      .clip(RoundedCornerShape(12.dp))
+                      .clickable(role = Role.Button) { onOpen(stage.name) }
+                      .padding(horizontal = 6.dp),
+              verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Column(modifier = Modifier.weight(1f)) {
+              Text(
+                  stageTitle(stage.name),
+                  color = Color.White,
+                  fontSize = 18.sp,
+                  fontWeight = FontWeight.SemiBold,
+              )
+              Text(StageLog.timeOfDay(stage.name), color = Dim, fontSize = 14.sp)
+            }
+            val r = stage.result
+            when {
+              stage.analyzing -> Text("Timing…", color = Dim, fontSize = 16.sp)
+              r == null || r.beepAt == null -> Text("No times", color = Dim, fontSize = 16.sp)
+              else -> {
+                Text(
+                    if (r.count == 1) "1 shot" else "${r.count} shots",
+                    color = Dim,
+                    fontSize = 15.sp,
+                    modifier = Modifier.padding(end = 14.dp),
+                )
+                Text(
+                    StageResult.fmt(r.total ?: 0.0),
+                    color = TimerYellow,
+                    fontSize = 24.sp,
+                    fontWeight = FontWeight.Bold,
+                    fontFamily = FontFamily.Monospace,
+                )
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+private fun openVideo(context: Context, uri: Uri) {
+  val view =
+      Intent(Intent.ACTION_VIEW).apply {
+        setDataAndType(uri, "video/mp4")
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+      }
+  runCatching { context.startActivity(view) }
+}
+
+private fun shareVideo(context: Context, uri: Uri) {
+  val send =
+      Intent(Intent.ACTION_SEND).apply {
+        type = "video/mp4"
+        putExtra(Intent.EXTRA_STREAM, uri)
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+      }
+  runCatching { context.startActivity(Intent.createChooser(send, "Share")) }
 }
