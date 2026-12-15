@@ -240,6 +240,17 @@ class ShotDetectorTest {
   }
 
   @Test
+  fun anEarlierTimerBeepIsNotTheStartBeep() {
+    // The RO's timer went off once before the real start (a false start, or the RO checking it).
+    // The start beep is the last one before the shooting begins.
+    val shots = listOf(1.3, 1.6, 2.4)
+    val c = roStage(shots, beepAt = 7.0) { beep(3.5, hz = 2800.0) }
+    val r = ShotDetector.analyze(c.x, sr, beepHint = null)
+    assertEquals(7.0, r.beepAt!!, 0.02)
+    assertTimes(shots, r.shots, tol = 0.02)
+  }
+
+  @Test
   fun aLouderBeepAfterTheStageDoesNotReplaceTheStartBeep() {
     val shots = listOf(1.3, 1.6)
     val c = roStage(shots) { beep(3.0 + 3.0, hz = 2800.0, level = 0.5f) } // timer's review beep

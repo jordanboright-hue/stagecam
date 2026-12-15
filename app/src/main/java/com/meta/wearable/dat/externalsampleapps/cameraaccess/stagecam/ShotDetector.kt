@@ -104,9 +104,10 @@ object ShotDetector {
    * than forward because the hint runs late: the mic takes a moment to start after the clip does.
    *
    * Without a hint (the RO's timer gave the start), any pitch above 1 kHz counts. The RO stands
-   * right behind the shooter, so their timer is the loudest beep in the clip; the first beep at least
-   * [LOUD_SHARE] as loud as the loudest is taken. That skips a quieter timer in the next bay, and
-   * still takes the start beep over a louder beep later on (a timer's review beeps, say).
+   * right behind the shooter, so their timer is the loudest beep in the clip; only beeps at least
+   * [LOUD_SHARE] as loud as the loudest count, which skips a quieter timer in the next bay. Of
+   * those, the last one before the first shot is taken: that is the start beep even if the timer
+   * went off earlier (a false start) or beeps again later on (a timer's review beeps, say).
    */
   fun findBeep(x: FloatArray, sr: Int, hint: Double? = null, beepHz: Double = BEEP_HZ): Pair<Double, Double>? {
     val fr = (sr * 0.01).roundToInt()
@@ -175,7 +176,11 @@ object ShotDetector {
     }
     if (hint == null) {
       val loudest = heard.maxOfOrNull { it.second } ?: return null
-      return heard.first { it.second >= loudest * LOUD_SHARE }.first
+      val loud = heard.filter { it.second >= loudest * LOUD_SHARE }.map { it.first }
+      // The start beep is the last loud beep before the shooting begins. Taking the first one
+      // would time the stage from a false start, or from the RO trying the timer beforehand.
+      val firstShot = findShots(x, sr, loud.first().second).firstOrNull() ?: return loud.first()
+      return loud.last { it.first < firstShot }
     }
     return best
   }

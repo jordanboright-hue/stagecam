@@ -166,6 +166,8 @@ class CameraViewModel(
   @Volatile private var pendingBeepOffset: Double? = null
   // The stage is started by the RO's timer, so there is no app beep to time from.
   private var pendingExternalBeep = false
+  // Seconds into the clip's sound where the RO's timer beep was heard live (null until it is).
+  @Volatile private var pendingLiveBeepS: Double? = null
   // True while a stop is finalizing the clip, so a second stop can't run alongside it.
   private var stoppingRecording = false
 
@@ -732,12 +734,14 @@ class CameraViewModel(
     pendingBeepOffset = null
     val external = _uiState.value.stageExternalBeep
     pendingExternalBeep = external
+    pendingLiveBeepS = null
     // RO's timer: listen to the glasses mic from its first sample, and start the clock when the
     // timer's beep is heard. Set before recording starts so an early beep isn't missed.
     val listener =
         if (!external) null
         else
             LiveBeepDetector(AudioInputHandler.SAMPLE_RATE) { start, heardAt ->
+              pendingLiveBeepS = start / AudioInputHandler.SAMPLE_RATE.toDouble()
               onTimerBeepHeard((heardAt - start) * 1000 / AudioInputHandler.SAMPLE_RATE)
             }
     videoRecorder.pcmListener = listener?.let { d -> { data, offset, size -> d.feedPcm16(data, offset, size) } }
@@ -828,7 +832,12 @@ class CameraViewModel(
   }
 
   /** Times a stage from its clip. [beepOffset] is null when the RO's timer gave the beep. */
-  private fun analyzeStage(name: String, clip: android.net.Uri, beepOffset: Double?) {
+  private fun analyzeStage(
+      name: String,
+      clip: android.net.Uri,
+      beepOffset: Double?,
+      heardLive: Double? = null,
+  ) {
     // Newest first, and open its times straight away.
     _uiState.update {
       it.copy(
@@ -838,7 +847,7 @@ class CameraViewModel(
     }
     viewModelScope.launch {
       val app = getApplication<Application>()
-      val result = StageAnalyzer.analyze(app, clip, beepOffset)
+      val result = StageAnalyzer.analyze(app, clip, beepOffset, heardLive)
       if (result != null) StageAnalyzer.saveSummary(app, name, result)
       updateStage(name) { it.copy(result = result, analyzing = false) }
     }
@@ -983,6 +992,8 @@ class CameraViewModel(
     pendingBeepOffset = null
     val external = pendingExternalBeep
     pendingExternalBeep = false
+    val heardLive = pendingLiveBeepS
+    pendingLiveBeepS = null
     pendingRecordingName = null
     pendingIsStage = false
     stageJob?.cancel()
@@ -1022,7 +1033,7 @@ class CameraViewModel(
         if (wasStage && saved != null) deleteTempRecording(result.uri)
         // Time the stage from the clip's sound, only if the beep actually played (or the RO's
         // timer was to give it).
-        if (wasStage && saved != null && timeIt) analyzeStage(name, saved, beepOffset)
+        if (wasStage && saved != null && timeIt) analyzeStage(name, saved, beepOffset, heardLive)
       }
       RecordingResult.NoRecording ->
           wearablesViewModel.setRecentError(

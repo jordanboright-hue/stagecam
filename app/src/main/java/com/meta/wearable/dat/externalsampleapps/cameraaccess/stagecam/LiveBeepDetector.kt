@@ -13,6 +13,7 @@ package com.meta.wearable.dat.externalsampleapps.cameraaccess.stagecam
 
 import kotlin.math.abs
 import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.sqrt
 
 class LiveBeepDetector(
@@ -84,8 +85,11 @@ class LiveBeepDetector(
     val tone = rms > max(noise * 5, 0.01f) && pk / rms < 3
     if (!tone) {
       run = 0
-      // Background level follows the room, slowly, and only from non-tone frames.
-      noise = max(1e-4f, noise * 0.97f + rms * 0.03f)
+      // Background level, only from non-tone frames. It drops to a quieter frame quickly and
+      // rises slowly, so a pop as the mic starts or a burst of gunfire doesn't leave the detector
+      // deaf to a beep that follows soon after.
+      noise =
+          if (rms < noise) max(1e-4f, noise * 0.8f + rms * 0.2f) else min(rms, noise * 1.01f)
       return
     }
     if (run == 0) runStart = fed - fr

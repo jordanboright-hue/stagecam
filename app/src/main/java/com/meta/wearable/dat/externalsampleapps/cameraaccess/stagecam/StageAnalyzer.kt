@@ -26,13 +26,23 @@ object StageAnalyzer {
   /** Mono samples and their rate, or null if the clip has no sound. */
   class Sound(val samples: FloatArray, val sampleRate: Int)
 
-  suspend fun analyze(context: Context, clip: Uri, beepHint: Double?): StageResult? =
+  /**
+   * Times the stage in [clip]. [beepHint] is where the app played its beep, in seconds of sound;
+   * with the RO's timer there is none, and [heardLive] is where the beep was heard as it recorded
+   * (null if it wasn't). [heardLive] only decides how much of the clip is read.
+   */
+  suspend fun analyze(
+      context: Context,
+      clip: Uri,
+      beepHint: Double?,
+      heardLive: Double? = null,
+  ): StageResult? =
       withContext(Dispatchers.Default) {
         val sound =
             try {
               // A stage is over well within MAX_STAGE_S of the beep. Reading only that much keeps a
               // clip that was left recording from running the app out of memory.
-              decode(context, clip, maxSeconds = (beepHint ?: 0.0) + MAX_STAGE_S)
+              decode(context, clip, maxSeconds = (beepHint ?: heardLive ?: 0.0) + MAX_STAGE_S)
             } catch (e: Exception) {
               Log.w(TAG, "Couldn't read the clip's sound", e)
               null
@@ -59,7 +69,16 @@ object StageAnalyzer {
       codec.start()
       var rate = format.getInteger(MediaFormat.KEY_SAMPLE_RATE)
       var channels = format.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
-      var out = FloatArray(rate * 60)
+      // Sized to the sound that will be read, so a long clip doesn't grow the array by doubling
+      // and briefly need three times the memory.
+      val trackSeconds =
+          if (format.containsKey(MediaFormat.KEY_DURATION)) {
+            format.getLong(MediaFormat.KEY_DURATION) / 1e6
+          } else {
+            60.0
+          }
+      val readSeconds = minOf(trackSeconds, maxSeconds, 3600.0) + 1
+      var out = FloatArray((readSeconds * rate).toInt())
       var n = 0
       val info = MediaCodec.BufferInfo()
       var inputDone = false

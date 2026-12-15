@@ -91,6 +91,26 @@ class LiveBeepDetectorTest {
   }
 
   @Test
+  fun gunfireFromTheNextBayJustBeforeTheBeepDoesNotHideIt() {
+    val x = silence(6.0)
+    listOf(2.3, 2.5, 2.7, 2.85).forEach { x.shot(it) }
+    x.beep(3.0, 2800.0)
+    val at = listen(x)
+    assertNotNull(at)
+    assertEquals(3.0, at!!, 0.02)
+  }
+
+  @Test
+  fun aPopAsTheMicStartsDoesNotHideTheBeep() {
+    val x = silence(4.0)
+    for (k in 0 until 400) x[k] = if (k % 2 == 0) 0.9f else -0.9f
+    x.beep(0.6, 2800.0)
+    val at = listen(x)
+    assertNotNull(at)
+    assertEquals(0.6, at!!, 0.02)
+  }
+
+  @Test
   fun aBlipIsNotABeep() {
     val x = silence(3.0)
     x.beep(1.0, 2800.0, len = 0.06)
