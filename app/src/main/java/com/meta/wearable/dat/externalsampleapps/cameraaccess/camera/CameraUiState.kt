@@ -44,7 +44,7 @@ sealed interface SplitsVideoState {
 
   data class Making(val percent: Int) : SplitsVideoState
 
-  data object Saved : SplitsVideoState
+  data class Saved(val uri: Uri) : SplitsVideoState
 
   data object Failed : SplitsVideoState
 }
@@ -87,9 +87,20 @@ data class CameraUiState(
     val stageVoicePrompt: Boolean = true,
     // StageCam: short confirmation after a capture is saved to the gallery.
     val savedMessage: String? = null,
-    // StageCam: times for the stage just saved.
-    val stageResult: StageResultUi? = null,
+    // StageCam: today's timed stages, newest first, and the one whose times are open.
+    val stages: List<StageResultUi> = emptyList(),
+    val openStageName: String? = null,
+    // StageCam: SystemClock.elapsedRealtime() of the beep, for the running timer.
+    val stageBeepAtMs: Long? = null,
 ) {
+  /** The stage whose times are showing, if any. */
+  val stageResult: StageResultUi?
+    get() = openStageName?.let { name -> stages.firstOrNull { it.name == name } }
+
+  /** A stage is in standby or running: the screen is locked to the hold-to-stop button. */
+  val stageActive: Boolean
+    get() = stagePhase != StagePhase.IDLE
+
   /** A session exists and is connected (or connecting); a stream can be started. */
   val hasSession: Boolean
     get() =

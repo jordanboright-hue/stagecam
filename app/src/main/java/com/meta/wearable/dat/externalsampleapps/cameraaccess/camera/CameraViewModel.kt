@@ -22,6 +22,8 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Matrix
 import android.os.SystemClock
+import android.os.VibrationEffect
+import android.os.VibratorManager
 import android.util.Log
 import android.view.Surface
 import androidx.exifinterface.media.ExifInterface
@@ -48,6 +50,7 @@ import com.meta.wearable.dat.externalsampleapps.cameraaccess.R
 import com.meta.wearable.dat.externalsampleapps.cameraaccess.stagecam.GallerySaver
 import com.meta.wearable.dat.externalsampleapps.cameraaccess.stagecam.SplitsVideoMaker
 import com.meta.wearable.dat.externalsampleapps.cameraaccess.stagecam.StageAnalyzer
+import com.meta.wearable.dat.externalsampleapps.cameraaccess.stagecam.StageLog
 import com.meta.wearable.dat.externalsampleapps.cameraaccess.stagecam.StageTimer
 import com.meta.wearable.dat.externalsampleapps.cameraaccess.stream.AudioInputHandler
 import com.meta.wearable.dat.externalsampleapps.cameraaccess.stream.HevcDecoder
@@ -89,6 +92,10 @@ class CameraViewModel(
     // Rough time for the app's beep to come out of the glasses after it starts playing.
     private const val BEEP_ROUTE_DELAY_S = 0.15
     private const val PREF_VOICE_PROMPT = "stage_voice_prompt"
+    // Vibration patterns (wait, buzz, wait, buzz... in ms), strong enough to feel in a pocket.
+    private val BUZZ_START = longArrayOf(0, 120)
+    private val BUZZ_BEEP = longArrayOf(0, 400)
+    private val BUZZ_STOP = longArrayOf(0, 180, 120, 180)
   }
 
   private class RecorderFrame(
@@ -142,6 +149,12 @@ class CameraViewModel(
   // Remembers the stage settings (voice prompt on/off) between app launches.
   private val stagePrefs = application.getSharedPreferences("stagecam", Context.MODE_PRIVATE)
   private var stageJob: Job? = null
+  private val vibrator =
+      application.getSystemService(VibratorManager::class.java)?.defaultVibrator
+  // True while the app should bring the glasses all the way to a live view on its own: set by
+  // Connect (or automatically when the glasses become available), cleared when the user ends the
+  // session or stops the live view, or when connecting fails.
+  private var wantLive = false
   private var pendingRecordingName: String? = null
   private var pendingIsStage = false
   // Seconds from the clip's start to when the app played the beep (null until the beep plays).
@@ -155,7 +168,25 @@ class CameraViewModel(
 
   init {
     _uiState.update {
-      it.copy(stageVoicePrompt = stagePrefs.getBoolean(PREF_VOICE_PROMPT, true))
+      it.copy(
+          stageVoicePrompt = stagePrefs.getBoolean(PREF_VOICE_PROMPT, true),
+          stages = StageLog.loadToday(stagePrefs),
+      )
+    }
+    // Next stage number follows the last stage timed today.
+    _uiState.value.stages.firstOrNull()?.let { last ->
+      StageLog.stageNumber(last.name)?.let { n ->
+        _uiState.update { it.copy(stageNumber = (n + 1).coerceAtMost(99)) }
+      }
+    }
+
+    // StageCam: connect and start the live view as soon as the glasses are available, so the only
+    // tap needed is Start stage.
+    viewModelScope.launch {
+      wearablesViewModel.uiState
+          .map { it.isRegistered && it.hasActiveDevice }
+          .distinctUntilChanged()
+          .collect { available -> if (available && !_uiState.value.hasSession) connect() }
     }
     videoRecorder.setAudioInputHandler(audioInputHandler)
 
@@ -219,6 +250,26 @@ class CameraViewModel(
     }
   }
 
+  // MARK: - StageCam: one-tap connect
+
+  /**
+   * Brings the glasses to a live view in one step: starts a session if there is none, and the live
+   * view follows as soon as the session is up (see [observeSession]).
+   */
+  fun connect() {
+    val state = _uiState.value
+    if (state.isBusy) return
+    wantLive = true
+    when {
+      !state.hasSession -> startSession()
+      state.isSessionActive && stream == null -> startStreaming()
+    }
+  }
+
+  private fun buzz(pattern: LongArray) {
+    runCatching { vibrator?.vibrate(VibrationEffect.createWaveform(pattern, -1)) }
+  }
+
   // MARK: - Lifecycle step 1: session
 
   /** Creates and starts a [DeviceSession] (no stream yet). */
@@ -235,6 +286,7 @@ class CameraViewModel(
         }
         .onFailure { error, _ ->
           Log.e(TAG, "Failed to start session: ${error.description}")
+          wantLive = false
           _uiState.update {
             it.copy(
                 isDATAppUpdateRequired =
@@ -296,6 +348,7 @@ class CameraViewModel(
    * resources.
    */
   fun endSession() {
+    wantLive = false
     retryAfterSessionStop = false
     retrySessionJob?.cancel()
     retrySessionJob = null
@@ -309,6 +362,9 @@ class CameraViewModel(
     sessionStateJob = viewModelScope.launch {
       session.state.collect { state ->
         _uiState.update { it.copy(sessionState = state) }
+        if (state == DeviceSessionState.STARTED && wantLive && stream == null) {
+          startStreaming()
+        }
         if (state == DeviceSessionState.STOPPED) {
           handleSessionStopped(session)
         }
@@ -401,6 +457,7 @@ class CameraViewModel(
   }
 
   fun cancelCameraPermissionRedirect() {
+    wantLive = false
     _uiState.update { it.copy(showCameraPermissionRedirectConfirm = false) }
   }
 
@@ -443,6 +500,7 @@ class CameraViewModel(
 
   /** Stops the camera stream but keeps the [DeviceSession] connected. */
   fun stopStreaming() {
+    wantLive = false
     val current = camera ?: return
     _uiState.update { it.copy(streamState = StreamState.STOPPING) }
     current.stop()
@@ -645,17 +703,21 @@ class CameraViewModel(
       stageJob?.cancel()
       stageJob = null
       stageTimer.stop()
-      _uiState.update { it.copy(stagePhase = StagePhase.IDLE) }
+      _uiState.update { it.copy(stagePhase = StagePhase.IDLE, stageBeepAtMs = null) }
+      buzz(BUZZ_STOP)
       viewModelScope.launch { stopVideoRecording() }
       return
     }
     if (!_uiState.value.isStreaming) return
+    buzz(BUZZ_START)
     val stage = _uiState.value.stageNumber
     pendingRecordingName =
         String.format(java.util.Locale.US, "Stage%02d_%s", stage, GallerySaver.timestamp())
     pendingIsStage = true
     pendingBeepOffset = null
-    _uiState.update { it.copy(stagePhase = StagePhase.STANDBY) }
+    _uiState.update {
+      it.copy(stagePhase = StagePhase.STANDBY, stageBeepAtMs = null, openStageName = null)
+    }
     startVideoRecording(requestRecordAudioPermission)
     stageJob = viewModelScope.launch {
       // Wait until the clip is actually writing so the start signal is on the video.
@@ -663,6 +725,7 @@ class CameraViewModel(
           withTimeoutOrNull(8_000L) { videoRecorder.hasStartedWriting.first { it } } ?: false
       if (!writing) {
         _uiState.update { it.copy(stagePhase = StagePhase.IDLE) }
+        buzz(BUZZ_STOP)
         wearablesViewModel.setRecentError("Recording didn't start, so the stage was cancelled")
         if (videoRecorder.isRecording.value) stopVideoRecording()
         return@launch
@@ -672,6 +735,17 @@ class CameraViewModel(
           stageTimer.runStartSequence(
               callRoute = videoRecorder.audioActive.value,
               voicePrompt = _uiState.value.stageVoicePrompt,
+              onBeep = {
+                buzz(BUZZ_BEEP)
+                _uiState.update {
+                  if (it.stagePhase == StagePhase.STANDBY) {
+                    it.copy(
+                        stagePhase = StagePhase.RUNNING,
+                        stageBeepAtMs = SystemClock.elapsedRealtime(),
+                    )
+                  } else it
+                }
+              },
           )
       // The mic starts with the clip; add a little for the beep to reach the glasses over Bluetooth.
       pendingBeepOffset = (beepAt - writeStart) / 1000.0 + BEEP_ROUTE_DELAY_S
@@ -681,30 +755,37 @@ class CameraViewModel(
     }
   }
 
+  /** Replaces the stage called [name] in today's list, then saves the list. */
+  private fun updateStage(name: String, change: (StageResultUi) -> StageResultUi) {
+    _uiState.update { state ->
+      state.copy(stages = state.stages.map { if (it.name == name) change(it) else it })
+    }
+    StageLog.save(stagePrefs, _uiState.value.stages)
+  }
+
   private fun analyzeStage(name: String, clip: android.net.Uri, beepOffset: Double) {
-    _uiState.update { it.copy(stageResult = StageResultUi(name, null, analyzing = true)) }
+    // Newest first, and open its times straight away.
+    _uiState.update {
+      it.copy(
+          stages = listOf(StageResultUi(name, null, analyzing = true, clip = clip)) + it.stages,
+          openStageName = name,
+      )
+    }
     viewModelScope.launch {
       val app = getApplication<Application>()
       val result = StageAnalyzer.analyze(app, clip, beepOffset)
       if (result != null) StageAnalyzer.saveSummary(app, name, result)
-      _uiState.update {
-        if (it.stageResult?.name == name) it.copy(stageResult = StageResultUi(name, result, clip = clip))
-        else it
-      }
+      updateStage(name) { it.copy(result = result, analyzing = false) }
     }
   }
 
-  /** Makes a copy of the stage clip with the timer and splits drawn on it, in Movies/StageCam. */
+  /** Makes a copy of the open stage's clip with the timer and splits drawn on it. */
   fun makeSplitsVideo() {
     val stage = _uiState.value.stageResult ?: return
     val result = stage.result ?: return
     val clip = stage.clip ?: return
     if (stage.splitsVideo is SplitsVideoState.Making) return
-    fun setState(state: SplitsVideoState) =
-        _uiState.update {
-          if (it.stageResult?.name == stage.name) it.copy(stageResult = it.stageResult.copy(splitsVideo = state))
-          else it
-        }
+    fun setState(state: SplitsVideoState) = updateStage(stage.name) { it.copy(splitsVideo = state) }
     setState(SplitsVideoState.Making(0))
     // Not tied to the card: the copy keeps going if the card is closed.
     viewModelScope.launch {
@@ -712,15 +793,18 @@ class CameraViewModel(
           SplitsVideoMaker.make(getApplication(), clip, stage.name, result) { pct ->
             setState(SplitsVideoState.Making(pct))
           }
-      setState(if (saved != null) SplitsVideoState.Saved else SplitsVideoState.Failed)
-      if (saved != null) {
-        _uiState.update { it.copy(savedMessage = "Saved ${stage.name}_splits to Movies/StageCam") }
-      }
+      setState(if (saved != null) SplitsVideoState.Saved(saved) else SplitsVideoState.Failed)
     }
   }
 
+  /** Opens the times of one of today's stages. */
+  fun openStage(name: String) {
+    if (_uiState.value.stageActive) return
+    _uiState.update { it.copy(openStageName = name) }
+  }
+
   fun dismissStageResult() {
-    _uiState.update { it.copy(stageResult = null) }
+    _uiState.update { it.copy(openStageName = null) }
   }
 
   /** Turns the spoken "Shooter ready / Standby" on or off. The random delay and beep always play. */
@@ -779,22 +863,27 @@ class CameraViewModel(
     stageJob?.cancel()
     stageJob = null
     stageTimer.stop()
-    _uiState.update { it.copy(stagePhase = StagePhase.IDLE) }
+    _uiState.update { it.copy(stagePhase = StagePhase.IDLE, stageBeepAtMs = null) }
     when (val result = videoRecorder.stopRecording()) {
       is RecordingResult.Completed -> {
         // Copy to the gallery before showing the preview, whose dismiss deletes the temp file.
         val saved = GallerySaver.saveVideo(getApplication(), result.uri, name)
+        // A stage that was cancelled before the beep keeps its number for the next try.
+        val stageDone = wasStage && saved != null && beepOffset != null
         _uiState.update {
           it.copy(
-              activePreview = CapturePreview.Video(result.uri),
+              // Stages go straight to their times; only plain recordings get the preview sheet.
+              activePreview =
+                  if (wasStage && saved != null) it.activePreview
+                  else CapturePreview.Video(result.uri),
               savedMessage =
                   if (saved != null) "Saved $name to Movies/StageCam"
                   else "Couldn't save video to gallery",
               stageNumber =
-                  if (wasStage && saved != null) (it.stageNumber + 1).coerceAtMost(99)
-                  else it.stageNumber,
+                  if (stageDone) (it.stageNumber + 1).coerceAtMost(99) else it.stageNumber,
           )
         }
+        if (wasStage && saved != null) deleteTempRecording(result.uri)
         // Time the stage from the clip's sound, only if the beep actually played.
         if (wasStage && saved != null && beepOffset != null) analyzeStage(name, saved, beepOffset)
       }
@@ -835,12 +924,14 @@ class CameraViewModel(
       // resolver so it resolves back to the real cache file (the URI's path is the provider
       // mapping,
       // not a filesystem path). Photos are held in memory — nothing on disk to clean up.
-      viewModelScope.launch(Dispatchers.IO) {
-        runCatching {
-          getApplication<Application>().contentResolver.delete(preview.uri, null, null)
-        }
-            .onFailure { Log.w(TAG, "Failed to delete temp recording", it) }
-      }
+      deleteTempRecording(preview.uri)
+    }
+  }
+
+  private fun deleteTempRecording(uri: android.net.Uri) {
+    viewModelScope.launch(Dispatchers.IO) {
+      runCatching { getApplication<Application>().contentResolver.delete(uri, null, null) }
+          .onFailure { Log.w(TAG, "Failed to delete temp recording", it) }
     }
   }
 

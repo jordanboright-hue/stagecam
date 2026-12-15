@@ -82,6 +82,7 @@ class StageTimer(context: Context) {
       voicePrompt: Boolean = true,
       minDelayMs: Long = 1_000L,
       maxDelayMs: Long = 4_000L,
+      onBeep: () -> Unit = {},
   ): Long {
     if (voicePrompt) {
       speak("Shooter ready", callRoute)
@@ -90,6 +91,7 @@ class StageTimer(context: Context) {
     }
     delay(Random.nextLong(minDelayMs, maxDelayMs + 1))
     val beepAt = SystemClock.elapsedRealtime()
+    onBeep()
     beep(callRoute)
     return beepAt
   }
