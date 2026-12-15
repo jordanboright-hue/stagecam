@@ -7,6 +7,8 @@
 //    "Shooter ready / Standby" voice prompts and other bays' timers can't be taken for it.
 //  - If the glasses never hear the beep (their echo cancelling can remove it), the app's own beep
 //    time is used instead, and the result says so.
+//  - Timed by the RO's own timer (no app beep, so no hint): the closest loud beep is taken, not
+//    simply the first, so a quieter timer in the next bay going off first isn't taken for it.
 //  - Clipped shots: gunfire saturates the glasses mic, so a shot that comes while the last one is
 //    still ringing can't rise 5x over it. A clipped peak only has to rise 3x.
 //
@@ -100,6 +102,11 @@ object ShotDetector {
    * With [hint], only tones from 2 s before to 1.5 s after it count, they must be within
    * [HINT_HZ_TOLERANCE] of our 2 kHz, and the closest one is taken. The window reaches further back
    * than forward because the hint runs late: the mic takes a moment to start after the clip does.
+   *
+   * Without a hint (the RO's timer gave the start), any pitch above 1 kHz counts. The RO stands
+   * right behind the shooter, so their timer is the loudest beep in the clip; the first beep at least
+   * [LOUD_SHARE] as loud as the loudest is taken. That skips a quieter timer in the next bay, and
+   * still takes the start beep over a louder beep later on (a timer's review beeps, say).
    */
   fun findBeep(x: FloatArray, sr: Int, hint: Double? = null, beepHz: Double = BEEP_HZ): Pair<Double, Double>? {
     val fr = (sr * 0.01).roundToInt()
@@ -125,6 +132,8 @@ object ShotDetector {
     val hi = if (hint == null) n else min(n, ((hint + HINT_AFTER_S) * 100).toInt())
     var best: Pair<Double, Double>? = null
     var bestErr = Double.MAX_VALUE
+    // Without a hint: every beep found and how loud it was.
+    val heard = ArrayList<Pair<Pair<Double, Double>, Float>>()
     var f = lo
     // The window can open part-way through a tone. Back up to where that tone starts, or the beep
     // would be timed late and every shot time would come out short.
@@ -146,7 +155,13 @@ object ShotDetector {
         // Timer beeps are a high, pure tone. Voices are lower and richer.
         if (hz > 1000 && peakinessAt(x, sr, mid) > 0.4) {
           val span = f * fr / sr.toDouble() to (e + 1) * fr / sr.toDouble()
-          if (hint == null) return span
+          if (hint == null) {
+            var level = 0f
+            for (k in f..e) level += rms[k]
+            heard += span to level / (e - f + 1)
+            f = e + 1
+            continue
+          }
           val err = abs(hz - beepHz)
           // Another bay's timer has its own pitch. Without this, it would be taken for ours
           // whenever the glasses' echo cancelling removed our beep.
@@ -157,6 +172,10 @@ object ShotDetector {
         }
       }
       f = e + 1
+    }
+    if (hint == null) {
+      val loudest = heard.maxOfOrNull { it.second } ?: return null
+      return heard.first { it.second >= loudest * LOUD_SHARE }.first
     }
     return best
   }
@@ -253,6 +272,9 @@ object ShotDetector {
 
   private const val HINT_BEFORE_S = 2.0
   private const val HINT_AFTER_S = 1.5
+
+  /** Without a hint, how loud a beep must be next to the loudest one to be the start beep. */
+  private const val LOUD_SHARE = 0.4f
 
   /** With a hint, how far a tone's pitch may be from our beep's and still count as our beep. */
   const val HINT_HZ_TOLERANCE = 400.0

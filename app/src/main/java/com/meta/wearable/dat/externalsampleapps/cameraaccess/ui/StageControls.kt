@@ -55,6 +55,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -88,6 +89,7 @@ private fun stageLabel(number: Int): String = String.format(java.util.Locale.US,
  * The idle stage controls:
  *
  *     [−] Stage 03 [+]            Voice [on]
+ *     Start beep        [ App | RO timer ]
  *     [            START STAGE            ]
  *     Today's stages (4)       Camera tools
  *
@@ -101,6 +103,7 @@ fun StagePanel(
     onStageMinus: () -> Unit,
     onStagePlus: () -> Unit,
     onToggleVoicePrompt: () -> Unit,
+    onSetExternalBeep: (Boolean) -> Unit,
     onStartStage: () -> Unit,
     onConnect: () -> Unit,
     onShowStages: () -> Unit,
@@ -120,12 +123,19 @@ fun StagePanel(
       )
       SmallRoundButton("+", "Next stage number", editable, onStagePlus)
       Spacer(Modifier.weight(1f))
-      Text("Voice", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+      // The voice prompt is part of the app's start; with the RO's timer there is nothing to say.
+      val voiceUsable = editable && !ui.stageExternalBeep
+      Text(
+          "Voice",
+          color = Color.White.copy(alpha = if (ui.stageExternalBeep) 0.45f else 1f),
+          fontSize = 17.sp,
+          fontWeight = FontWeight.SemiBold,
+      )
       Spacer(Modifier.width(10.dp))
       Switch(
-          checked = ui.stageVoicePrompt,
+          checked = ui.stageVoicePrompt && !ui.stageExternalBeep,
           onCheckedChange = { onToggleVoicePrompt() },
-          enabled = editable,
+          enabled = voiceUsable,
           colors =
               SwitchDefaults.colors(
                   checkedThumbColor = Color.White,
@@ -136,6 +146,12 @@ fun StagePanel(
               ),
           modifier = Modifier.testTag("voice_prompt_button"),
       )
+    }
+
+    Row(verticalAlignment = Alignment.CenterVertically) {
+      Text("Start beep", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+      Spacer(Modifier.weight(1f))
+      BeepSourceToggle(ui.stageExternalBeep, editable, onSetExternalBeep)
     }
 
     PrimaryButton(ui, hasActiveDevice, onStartStage, onConnect)
@@ -218,6 +234,42 @@ private fun PrimaryButton(
   }
 }
 
+/**
+ * Who gives the start beep: the app (prompt, random delay, beep through the glasses) or the RO's
+ * own shot timer (the app only records, and finds the timer's beep in the clip afterwards).
+ */
+@Composable
+private fun BeepSourceToggle(external: Boolean, enabled: Boolean, onSet: (Boolean) -> Unit) {
+  Row(
+      modifier =
+          Modifier.clip(RoundedCornerShape(14.dp))
+              .background(Color.White.copy(alpha = 0.12f))
+              .padding(3.dp)
+              .testTag("beep_source_toggle"),
+  ) {
+    listOf(false to "App", true to "RO timer").forEach { (value, label) ->
+      val selected = external == value
+      Box(
+          modifier =
+              Modifier.heightIn(min = 44.dp)
+                  .clip(RoundedCornerShape(11.dp))
+                  .background(if (selected) StageGreen else Color.Transparent)
+                  .clickable(enabled = enabled && !selected, role = Role.RadioButton) { onSet(value) }
+                  .semantics { this.selected = selected }
+                  .padding(horizontal = 16.dp),
+          contentAlignment = Alignment.Center,
+      ) {
+        Text(
+            label,
+            color = Color.White.copy(alpha = if (enabled || selected) 1f else 0.45f),
+            fontSize = 16.sp,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+        )
+      }
+    }
+  }
+}
+
 @Composable
 private fun SmallRoundButton(text: String, description: String, enabled: Boolean, onClick: () -> Unit) {
   Box(
@@ -282,16 +334,25 @@ fun StageLockOverlay(ui: CameraUiState, onStop: () -> Unit, modifier: Modifier =
     )
     Spacer(Modifier.height(8.dp))
     val beepAt = ui.stageBeepAtMs
-    if (running && beepAt != null) {
-      RunningTimer(beepAt)
-    } else {
-      Text("STANDBY", color = StageAmber, fontSize = 56.sp, fontWeight = FontWeight.ExtraBold)
+    val external = ui.stageExternalBeep
+    when {
+      running && beepAt != null -> RunningTimer(beepAt)
+      // No live timer with the RO's beep: the time comes from the clip once it's stopped.
+      running && external ->
+          Text("RECORDING", color = StageRed, fontSize = 56.sp, fontWeight = FontWeight.ExtraBold)
+      else -> Text("STANDBY", color = StageAmber, fontSize = 56.sp, fontWeight = FontWeight.ExtraBold)
     }
     Spacer(Modifier.height(8.dp))
     Text(
-        if (running) "Recording" else "Recording. Wait for the beep.",
+        when {
+          external && running -> "Listening for the RO's timer. Hold stop after your last shot."
+          external -> "Starting the recording…"
+          running -> "Recording"
+          else -> "Recording. Wait for the beep."
+        },
         color = Dim,
         fontSize = 17.sp,
+        textAlign = TextAlign.Center,
     )
     Spacer(Modifier.weight(1f))
     HoldButton(

@@ -200,6 +200,7 @@ fun CameraScreen(
           onStageMinus = { cameraViewModel.changeStageNumber(-1) },
           onStagePlus = { cameraViewModel.changeStageNumber(1) },
           onToggleVoicePrompt = cameraViewModel::toggleStageVoicePrompt,
+          onSetExternalBeep = cameraViewModel::setStageExternalBeep,
           onUpdateFirmware = { activity?.let { wearablesViewModel.openFirmwareUpdate(it) } },
           onUpdateDATApp = {
             if (activity?.let { wearablesViewModel.openDATGlassesAppUpdate(it) } == true) {
@@ -541,6 +542,7 @@ private fun BottomBar(
     onStageMinus: () -> Unit,
     onStagePlus: () -> Unit,
     onToggleVoicePrompt: () -> Unit,
+    onSetExternalBeep: (Boolean) -> Unit,
     onUpdateFirmware: () -> Unit,
     onUpdateDATApp: () -> Unit,
     showStartStream: Boolean,
@@ -592,6 +594,7 @@ private fun BottomBar(
           onStageMinus = onStageMinus,
           onStagePlus = onStagePlus,
           onToggleVoicePrompt = onToggleVoicePrompt,
+          onSetExternalBeep = onSetExternalBeep,
           onStartStage = onToggleStage,
           onConnect = onConnect,
           onShowStages = onShowStages,
