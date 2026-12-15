@@ -121,6 +121,12 @@ class VideoRecorder(
     _audioActive.value = false
   }
 
+  /**
+   * StageCam: also hands the glasses mic's PCM (16-bit mono at [AudioInputHandler.SAMPLE_RATE]) to
+   * this listener while recording, on the mic thread. Used to hear the RO's timer beep live.
+   */
+  @Volatile var pcmListener: ((ByteArray, Int, Int) -> Unit)? = null
+
   fun setIncludeAudio(include: Boolean) {
     includeAudio = include
   }
@@ -228,6 +234,7 @@ class VideoRecorder(
     if (audioReady) {
       audioInputHandler?.pcmDataCallback = { data, offset, size ->
         videoCaptureHandler.writeAudioPcm(data, offset, size)
+        pcmListener?.invoke(data, offset, size)
       }
     }
     _audioActive.value = audioReady

@@ -48,6 +48,7 @@ import com.meta.wearable.dat.core.types.Permission
 import com.meta.wearable.dat.core.types.PermissionStatus
 import com.meta.wearable.dat.externalsampleapps.cameraaccess.R
 import com.meta.wearable.dat.externalsampleapps.cameraaccess.stagecam.GallerySaver
+import com.meta.wearable.dat.externalsampleapps.cameraaccess.stagecam.LiveBeepDetector
 import com.meta.wearable.dat.externalsampleapps.cameraaccess.stagecam.SplitsVideoMaker
 import com.meta.wearable.dat.externalsampleapps.cameraaccess.stagecam.StageAnalyzer
 import com.meta.wearable.dat.externalsampleapps.cameraaccess.stagecam.StageLog
@@ -93,6 +94,9 @@ class CameraViewModel(
     private const val BEEP_ROUTE_DELAY_S = 0.15
     private const val PREF_VOICE_PROMPT = "stage_voice_prompt"
     private const val PREF_EXTERNAL_BEEP = "stage_external_beep"
+    private const val PREF_DELAY_MIN_MS = "stage_delay_min_ms"
+    private const val PREF_DELAY_MAX_MS = "stage_delay_max_ms"
+    private const val PREF_BEEP_VOLUME = "stage_beep_volume"
     // Vibration patterns (wait, buzz, wait, buzz... in ms), strong enough to feel in a pocket.
     private val BUZZ_START = longArrayOf(0, 120)
     private val BUZZ_BEEP = longArrayOf(0, 400)
@@ -176,6 +180,9 @@ class CameraViewModel(
       it.copy(
           stageVoicePrompt = stagePrefs.getBoolean(PREF_VOICE_PROMPT, true),
           stageExternalBeep = stagePrefs.getBoolean(PREF_EXTERNAL_BEEP, false),
+          stageDelayMinMs = stagePrefs.getLong(PREF_DELAY_MIN_MS, 1_000L),
+          stageDelayMaxMs = stagePrefs.getLong(PREF_DELAY_MAX_MS, 4_000L),
+          stageBeepVolume = stagePrefs.getFloat(PREF_BEEP_VOLUME, 1f),
           stages = StageLog.loadToday(stagePrefs),
       )
     }
@@ -710,6 +717,7 @@ class CameraViewModel(
       stageJob?.cancel()
       stageJob = null
       stageTimer.stop()
+      videoRecorder.pcmListener = null
       _uiState.update { it.copy(stagePhase = StagePhase.IDLE, stageBeepAtMs = null) }
       buzz(BUZZ_STOP)
       viewModelScope.launch { stopVideoRecording() }
@@ -724,6 +732,15 @@ class CameraViewModel(
     pendingBeepOffset = null
     val external = _uiState.value.stageExternalBeep
     pendingExternalBeep = external
+    // RO's timer: listen to the glasses mic from its first sample, and start the clock when the
+    // timer's beep is heard. Set before recording starts so an early beep isn't missed.
+    val listener =
+        if (!external) null
+        else
+            LiveBeepDetector(AudioInputHandler.SAMPLE_RATE) { start, heardAt ->
+              onTimerBeepHeard((heardAt - start) * 1000 / AudioInputHandler.SAMPLE_RATE)
+            }
+    videoRecorder.pcmListener = listener?.let { d -> { data, offset, size -> d.feedPcm16(data, offset, size) } }
     _uiState.update {
       it.copy(stagePhase = StagePhase.STANDBY, stageBeepAtMs = null, openStageName = null)
     }
@@ -752,9 +769,11 @@ class CameraViewModel(
         return@launch
       }
       if (external) {
-        // Nothing to play: the RO's timer gives the start. The clip is rolling, so the stage is on.
-        _uiState.update {
-          if (it.stagePhase == StagePhase.STANDBY) it.copy(stagePhase = StagePhase.RUNNING) else it
+        // Nothing to play: stay in standby until the RO's timer beep is heard.
+        if (!videoRecorder.audioActive.value) {
+          wearablesViewModel.setRecentError(
+              "The glasses mic is off, so StageCam can't hear the timer's beep or time this stage",
+          )
         }
         return@launch
       }
@@ -763,6 +782,9 @@ class CameraViewModel(
           stageTimer.runStartSequence(
               callRoute = videoRecorder.audioActive.value,
               voicePrompt = _uiState.value.stageVoicePrompt,
+              minDelayMs = _uiState.value.stageDelayMinMs,
+              maxDelayMs = _uiState.value.stageDelayMaxMs,
+              volume = _uiState.value.stageBeepVolume,
               onBeep = {
                 buzz(BUZZ_BEEP)
                 _uiState.update {
@@ -781,6 +803,20 @@ class CameraViewModel(
         _uiState.update { it.copy(stagePhase = StagePhase.RUNNING) }
       }
     }
+  }
+
+  /**
+   * The RO's timer beep was heard live ([lagMs] after it began): start the clock and buzz. Runs on
+   * the mic thread.
+   */
+  private fun onTimerBeepHeard(lagMs: Long) {
+    val beepAtMs = SystemClock.elapsedRealtime() - lagMs
+    var started = false
+    _uiState.update {
+      started = it.stagePhase == StagePhase.STANDBY && it.stageExternalBeep
+      if (started) it.copy(stagePhase = StagePhase.RUNNING, stageBeepAtMs = beepAtMs) else it
+    }
+    if (started) buzz(BUZZ_BEEP)
   }
 
   /** Replaces the stage called [name] in today's list, then saves the list. */
@@ -844,6 +880,32 @@ class CameraViewModel(
     if (_uiState.value.stagePhase != StagePhase.IDLE) return
     stagePrefs.edit().putBoolean(PREF_EXTERNAL_BEEP, external).apply()
     _uiState.update { it.copy(stageExternalBeep = external) }
+  }
+
+  /** Sets the app beep's random delay range. [save] writes it once the slider is let go. */
+  fun setStageDelay(minMs: Long, maxMs: Long, save: Boolean) {
+    if (_uiState.value.stagePhase != StagePhase.IDLE) return
+    _uiState.update { it.copy(stageDelayMinMs = minMs, stageDelayMaxMs = maxOf(minMs, maxMs)) }
+    if (save) {
+      stagePrefs
+          .edit()
+          .putLong(PREF_DELAY_MIN_MS, _uiState.value.stageDelayMinMs)
+          .putLong(PREF_DELAY_MAX_MS, _uiState.value.stageDelayMaxMs)
+          .apply()
+    }
+  }
+
+  /** Sets the app beep's volume, 0..1. [save] writes it once the slider is let go. */
+  fun setStageBeepVolume(volume: Float, save: Boolean) {
+    if (_uiState.value.stagePhase != StagePhase.IDLE) return
+    _uiState.update { it.copy(stageBeepVolume = volume.coerceIn(0.1f, 1f)) }
+    if (save) stagePrefs.edit().putFloat(PREF_BEEP_VOLUME, _uiState.value.stageBeepVolume).apply()
+  }
+
+  /** Plays the app beep at the chosen volume, to check it before a stage. */
+  fun testStageBeep() {
+    if (_uiState.value.stageActive || _uiState.value.isRecording) return
+    viewModelScope.launch { stageTimer.beep(callRoute = false, volume = _uiState.value.stageBeepVolume) }
   }
 
   /** Turns the spoken "Shooter ready / Standby" on or off. The random delay and beep always play. */
@@ -926,6 +988,7 @@ class CameraViewModel(
     stageJob?.cancel()
     stageJob = null
     stageTimer.stop()
+    videoRecorder.pcmListener = null
     _uiState.update { it.copy(stagePhase = StagePhase.IDLE, stageBeepAtMs = null) }
     val result =
         try {

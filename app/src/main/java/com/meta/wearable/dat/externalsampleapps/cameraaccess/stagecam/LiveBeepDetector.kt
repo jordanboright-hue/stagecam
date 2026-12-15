@@ -1,0 +1,108 @@
+// LiveBeepDetector - hears the RO's shot timer beep while the stage is recording
+//
+// Fed the glasses mic as it records. Uses the same idea of a beep as ShotDetector.findBeep: a
+// steady, loud, pure tone above 1 kHz lasting 120 ms or more. Fires once, with the sample where the
+// tone started, so the app can start its clock and buzz the moment the stage begins.
+//
+// The live clock is only for the screen. The stage's official times still come from the whole clip
+// once it is stopped, where ShotDetector can compare every beep it heard.
+//
+// Pure Kotlin with no Android calls, so it runs in JVM unit tests.
+
+package com.meta.wearable.dat.externalsampleapps.cameraaccess.stagecam
+
+import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.sqrt
+
+class LiveBeepDetector(
+    private val sr: Int,
+    /**
+     * Called once, on the feeding thread, with the sample the beep began at and the sample it was
+     * recognised at (both counted from the first sample fed). The gap is about 120 ms.
+     */
+    private val onBeep: (startSample: Long, heardAtSample: Long) -> Unit,
+) {
+  private val fr = max(1, sr / 100) // 10 ms frames
+  private val frame = FloatArray(fr)
+  private var inFrame = 0
+  private var fed = 0L
+
+  // The last WINDOW samples, for the pitch check.
+  private val ring = FloatArray(WINDOW)
+  private var ringPos = 0
+
+  private var noise = -1f
+  private var run = 0
+  private var runStart = 0L
+
+  @Volatile
+  var heard = false
+    private set
+
+  /** 16-bit little-endian mono PCM, as the glasses mic delivers it. */
+  fun feedPcm16(data: ByteArray, offset: Int, size: Int) {
+    if (heard) return
+    var i = offset
+    val end = offset + size - 1
+    while (i < end) {
+      val s = (data[i].toInt() and 0xFF) or (data[i + 1].toInt() shl 8)
+      add(s.toShort() / 32768f)
+      i += 2
+    }
+  }
+
+  /** Samples in -1..1. */
+  fun feed(x: FloatArray, from: Int = 0, to: Int = x.size) {
+    for (i in from until to) {
+      if (heard) return
+      add(x[i])
+    }
+  }
+
+  private fun add(v: Float) {
+    ring[ringPos] = v
+    ringPos = (ringPos + 1) % WINDOW
+    frame[inFrame++] = v
+    fed++
+    if (inFrame == fr) {
+      inFrame = 0
+      onFrame()
+    }
+  }
+
+  private fun onFrame() {
+    var s2 = 0.0
+    var pk = 0f
+    for (v in frame) {
+      val a = abs(v)
+      s2 += a * a
+      if (a > pk) pk = a
+    }
+    val rms = sqrt(s2 / fr).toFloat()
+    if (noise < 0f) noise = max(rms, 1e-4f)
+    val tone = rms > max(noise * 5, 0.01f) && pk / rms < 3
+    if (!tone) {
+      run = 0
+      // Background level follows the room, slowly, and only from non-tone frames.
+      noise = max(1e-4f, noise * 0.97f + rms * 0.03f)
+      return
+    }
+    if (run == 0) runStart = fed - fr
+    run++
+    if (run >= MIN_FRAMES) {
+      // Pitch check on the newest samples, oldest first.
+      val w = FloatArray(WINDOW) { ring[(ringPos + it) % WINDOW] }
+      val hz = ShotDetector.peakHz(w, sr, WINDOW / 2)
+      if (hz > 1000 && ShotDetector.peakinessAt(w, sr, 64) > 0.4) {
+        heard = true
+        onBeep(runStart, fed)
+      }
+    }
+  }
+
+  companion object {
+    private const val WINDOW = 1024
+    private const val MIN_FRAMES = 12
+  }
+}
