@@ -44,8 +44,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
@@ -100,13 +98,13 @@ private fun stageLabel(number: Int): String = String.format(java.util.Locale.US,
 /**
  * The idle stage controls:
  *
- *     [−] Stage 03 [+]            Voice [on]
- *     Start beep        [ App | RO timer ]
- *     Delay 1.0–4.0 s · Volume 100%   Adjust     (App only; Adjust opens the sliders)
+ *     [−] Stage 03 [+]
+ *     Start: app beep · voice on · 1.0–4.0 s    Change
  *     [            START STAGE            ]
  *     Today's stages (4)       Camera tools
  *
  * The big button connects the glasses when they aren't live yet, so it is the only button needed.
+ * How the stage starts is set once per match, so it lives in [StartSettingsSheet] behind one line.
  */
 @Composable
 fun StagePanel(
@@ -115,11 +113,7 @@ fun StagePanel(
     toolsShown: Boolean,
     onStageMinus: () -> Unit,
     onStagePlus: () -> Unit,
-    onToggleVoicePrompt: () -> Unit,
-    onSetExternalBeep: (Boolean) -> Unit,
-    onSetDelay: (minMs: Long, maxMs: Long, save: Boolean) -> Unit,
-    onSetBeepVolume: (volume: Float, save: Boolean) -> Unit,
-    onTestBeep: () -> Unit,
+    onShowStartSettings: () -> Unit,
     onStartStage: () -> Unit,
     onConnect: () -> Unit,
     onShowStages: () -> Unit,
@@ -138,54 +132,9 @@ fun StagePanel(
           modifier = Modifier.padding(horizontal = 14.dp),
       )
       SmallRoundButton("+", "Next stage number", editable, onStagePlus)
-      Spacer(Modifier.weight(1f))
-      // The voice prompt is part of the app's start; with the RO's timer there is nothing to say.
-      val voiceUsable = editable && !ui.stageExternalBeep
-      Text(
-          "Voice",
-          color = Color.White.copy(alpha = if (ui.stageExternalBeep) 0.45f else 1f),
-          fontSize = 17.sp,
-          fontWeight = FontWeight.SemiBold,
-      )
-      Spacer(Modifier.width(10.dp))
-      Switch(
-          checked = ui.stageVoicePrompt && !ui.stageExternalBeep,
-          onCheckedChange = { onToggleVoicePrompt() },
-          enabled = voiceUsable,
-          colors =
-              SwitchDefaults.colors(
-                  checkedThumbColor = Color.White,
-                  checkedTrackColor = StageGreen,
-                  uncheckedThumbColor = Color.White,
-                  uncheckedTrackColor = Color.White.copy(alpha = 0.2f),
-                  uncheckedBorderColor = Color.White.copy(alpha = 0.6f),
-              ),
-          modifier = Modifier.testTag("voice_prompt_button"),
-      )
     }
 
-    Row(verticalAlignment = Alignment.CenterVertically) {
-      Text("Start beep", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
-      Spacer(Modifier.weight(1f))
-      BeepSourceToggle(ui.stageExternalBeep, editable, onSetExternalBeep)
-    }
-
-    if (!ui.stageExternalBeep) {
-      AppBeepSettings(ui, editable, onSetDelay, onSetBeepVolume, onTestBeep)
-    } else {
-      // Same height as the App line, so the Start button doesn't jump when switching.
-      Box(modifier = Modifier.heightIn(min = 48.dp), contentAlignment = Alignment.CenterStart) {
-        if (ui.includeAudioInStream) {
-          Text("No voice or beep from the app. It listens for the RO's timer.", color = Dim, fontSize = 15.sp)
-        } else {
-          Text(
-              "The glasses mic is off. Turn it on in Camera tools so the timer's beep can be heard.",
-              color = StageAmber,
-              fontSize = 15.sp,
-          )
-        }
-      }
-    }
+    StartSummaryRow(ui, editable, onShowStartSettings)
 
     PrimaryButton(ui, hasActiveDevice, onStartStage, onConnect)
 
@@ -202,6 +151,44 @@ fun StagePanel(
           modifier = Modifier.testTag("camera_tools_button"),
       )
     }
+  }
+}
+
+private fun delayText(ui: CameraUiState): String =
+    "${seconds(ui.stageDelayMinMs)}–${seconds(ui.stageDelayMaxMs)} s"
+
+/** One line saying how the stage will start. Tapping it opens [StartSettingsSheet]. */
+@Composable
+private fun StartSummaryRow(ui: CameraUiState, enabled: Boolean, onClick: () -> Unit) {
+  // With the RO's timer the glasses mic has to be on, so say so here, before the stage starts.
+  val micOff = ui.stageExternalBeep && !ui.includeAudioInStream
+  val summary =
+      when {
+        micOff -> "Start: RO timer · glasses mic is off"
+        ui.stageExternalBeep -> "Start: RO timer"
+        else ->
+            "Start: app beep · voice ${if (ui.stageVoicePrompt) "on" else "off"} · ${delayText(ui)}"
+      }
+  Row(
+      modifier =
+          Modifier.fillMaxWidth()
+              .heightIn(min = 52.dp)
+              .clip(RoundedCornerShape(14.dp))
+              .background(Color.White.copy(alpha = 0.14f))
+              .clickable(enabled = enabled, onClickLabel = "Change how the stage starts", role = Role.Button, onClick = onClick)
+              .padding(horizontal = 14.dp, vertical = 8.dp)
+              .testTag("start_settings_button"),
+      verticalAlignment = Alignment.CenterVertically,
+  ) {
+    Text(
+        summary,
+        color = if (micOff) StageAmber else Color.White,
+        fontSize = 16.sp,
+        fontWeight = FontWeight.SemiBold,
+        modifier = Modifier.weight(1f),
+    )
+    Spacer(Modifier.width(10.dp))
+    Text("Change", color = Dim, fontSize = 15.sp)
   }
 }
 
@@ -306,64 +293,133 @@ private fun BeepSourceToggle(external: Boolean, enabled: Boolean, onSet: (Boolea
 private fun seconds(ms: Long): String = String.format(java.util.Locale.US, "%.1f", ms / 1000.0)
 
 /**
- * The app beep's random delay range and volume. Folded to one summary line until Adjust is tapped,
- * so the panel stays small over the live view.
+ * How the stage starts: who gives the beep, and for the app's own beep the voice prompt, the random
+ * delay and the volume. Set once per match, so it is a sheet and not part of the main screen.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun AppBeepSettings(
+fun StartSettingsSheet(
     ui: CameraUiState,
-    editable: Boolean,
-    onSetDelay: (Long, Long, Boolean) -> Unit,
-    onSetBeepVolume: (Float, Boolean) -> Unit,
+    onDismiss: () -> Unit,
+    onToggleVoicePrompt: () -> Unit,
+    onSetExternalBeep: (Boolean) -> Unit,
+    onSetDelay: (minMs: Long, maxMs: Long, save: Boolean) -> Unit,
+    onSetBeepVolume: (volume: Float, save: Boolean) -> Unit,
     onTestBeep: () -> Unit,
 ) {
-  var open by rememberSaveable { mutableStateOf(false) }
-  val delayText = "Delay ${seconds(ui.stageDelayMinMs)}–${seconds(ui.stageDelayMaxMs)} s"
-  val volumeText = "Volume ${(ui.stageBeepVolume * 100).roundToInt()}%"
-  Column(modifier = Modifier.testTag("app_beep_settings")) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-      Text("$delayText · $volumeText", color = Dim, fontSize = 15.sp, modifier = Modifier.weight(1f))
-      LinkButton(if (open) "Done" else "Adjust", onClick = { open = !open })
-    }
-    if (open) {
-      val sliderColors =
-          SliderDefaults.colors(
-              thumbColor = Color.White,
-              activeTrackColor = StageGreen,
-              inactiveTrackColor = Color.White.copy(alpha = 0.25f),
-          )
-      // With the voice off nothing says "Standby", so the delay runs from the tap.
-      Text(
-          delayText + if (ui.stageVoicePrompt) " after \"Standby\"" else " after you tap Start",
-          color = Color.White,
-          fontSize = 15.sp,
-      )
-      RangeSlider(
-          value = (ui.stageDelayMinMs / 1000f)..(ui.stageDelayMaxMs / 1000f),
-          onValueChange = { r ->
-            onSetDelay((r.start * 1000).roundToLong(), (r.endInclusive * 1000).roundToLong(), false)
-          },
-          onValueChangeFinished = { onSetDelay(ui.stageDelayMinMs, ui.stageDelayMaxMs, true) },
-          valueRange = MIN_DELAY_S..MAX_DELAY_S,
-          steps = ((MAX_DELAY_S - MIN_DELAY_S) / 0.5f).roundToInt() - 1,
-          enabled = editable,
-          colors = sliderColors,
-          modifier = Modifier.testTag("delay_slider"),
-      )
+  val editable = !ui.stageActive && !ui.isRecording
+  Backdrop(onDismiss, Alignment.BottomCenter) {
+    Column(
+        modifier =
+            Modifier.fillMaxWidth()
+                .clip(RoundedCornerShape(20.dp))
+                .background(CardBackground)
+                // Taps on the sheet itself don't close it.
+                .pointerInput(Unit) { detectTapGestures {} }
+                .verticalScroll(rememberScrollState())
+                .padding(18.dp)
+                .testTag("start_settings"),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
       Row(verticalAlignment = Alignment.CenterVertically) {
-        Text(volumeText, color = Color.White, fontSize = 15.sp, modifier = Modifier.weight(1f))
-        LinkButton("Test beep", onClick = onTestBeep)
+        Text("Start signal", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.weight(1f))
+        LinkButton("Done", onDismiss)
       }
-      Slider(
-          value = ui.stageBeepVolume,
-          onValueChange = { onSetBeepVolume(it, false) },
-          onValueChangeFinished = { onSetBeepVolume(ui.stageBeepVolume, true) },
-          valueRange = 0.1f..1f,
-          enabled = editable,
-          colors = sliderColors,
-          modifier = Modifier.testTag("volume_slider"),
-      )
+
+      Row(verticalAlignment = Alignment.CenterVertically) {
+        Text("Start beep", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+        Spacer(Modifier.weight(1f))
+        BeepSourceToggle(ui.stageExternalBeep, editable, onSetExternalBeep)
+      }
+
+      if (ui.stageExternalBeep) {
+        Text(
+            "The RO's shot timer starts you. StageCam records, listens for the timer's beep, and " +
+                "plays no voice or beep of its own.",
+            color = Dim,
+            fontSize = 15.sp,
+        )
+        if (!ui.includeAudioInStream) {
+          Text(
+              "The glasses mic is off. Turn it on in Camera tools so the timer's beep can be heard.",
+              color = StageAmber,
+              fontSize = 15.sp,
+          )
+        }
+      } else {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+          Column(modifier = Modifier.weight(1f)) {
+            Text("Voice", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+            Text("Says \"Shooter ready\" and \"Standby\" before the beep.", color = Dim, fontSize = 15.sp)
+          }
+          Spacer(Modifier.width(10.dp))
+          Switch(
+              checked = ui.stageVoicePrompt,
+              onCheckedChange = { onToggleVoicePrompt() },
+              enabled = editable,
+              colors =
+                  SwitchDefaults.colors(
+                      checkedThumbColor = Color.White,
+                      checkedTrackColor = StageGreen,
+                      uncheckedThumbColor = Color.White,
+                      uncheckedTrackColor = Color.White.copy(alpha = 0.2f),
+                      uncheckedBorderColor = Color.White.copy(alpha = 0.6f),
+                  ),
+              modifier = Modifier.testTag("voice_prompt_button"),
+          )
+        }
+
+        val sliderColors =
+            SliderDefaults.colors(
+                thumbColor = Color.White,
+                activeTrackColor = StageGreen,
+                inactiveTrackColor = Color.White.copy(alpha = 0.25f),
+            )
+        Column {
+          // With the voice off nothing says "Standby", so the delay runs from the tap.
+          Text(
+              "Random delay ${delayText(ui)}" +
+                  if (ui.stageVoicePrompt) " after \"Standby\"" else " after you tap Start",
+              color = Color.White,
+              fontSize = 17.sp,
+              fontWeight = FontWeight.SemiBold,
+          )
+          RangeSlider(
+              value = (ui.stageDelayMinMs / 1000f)..(ui.stageDelayMaxMs / 1000f),
+              onValueChange = { r ->
+                onSetDelay((r.start * 1000).roundToLong(), (r.endInclusive * 1000).roundToLong(), false)
+              },
+              onValueChangeFinished = { onSetDelay(ui.stageDelayMinMs, ui.stageDelayMaxMs, true) },
+              valueRange = MIN_DELAY_S..MAX_DELAY_S,
+              steps = ((MAX_DELAY_S - MIN_DELAY_S) / 0.5f).roundToInt() - 1,
+              enabled = editable,
+              colors = sliderColors,
+              modifier = Modifier.testTag("delay_slider"),
+          )
+        }
+        Column {
+          Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                "Beep volume ${(ui.stageBeepVolume * 100).roundToInt()}%",
+                color = Color.White,
+                fontSize = 17.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.weight(1f),
+            )
+            CardButton("Test beep", onClick = onTestBeep)
+          }
+          Slider(
+              value = ui.stageBeepVolume,
+              onValueChange = { onSetBeepVolume(it, false) },
+              onValueChangeFinished = { onSetBeepVolume(ui.stageBeepVolume, true) },
+              valueRange = 0.1f..1f,
+              enabled = editable,
+              colors = sliderColors,
+              modifier = Modifier.testTag("volume_slider"),
+          )
+        }
+      }
     }
   }
 }
