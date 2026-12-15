@@ -59,6 +59,25 @@ object GallerySaver {
         }
       }
 
+  /** Copies a saved video to a place the user picked (a content:// URI from the "Save to" picker). */
+  suspend fun copy(context: Context, source: Uri, dest: Uri): Boolean =
+      withContext(Dispatchers.IO) {
+        val resolver = context.contentResolver
+        try {
+          resolver.openInputStream(source).use { input ->
+            resolver.openOutputStream(dest, "wt").use { output ->
+              if (input == null || output == null) error("Could not open streams")
+              input.copyTo(output)
+            }
+          }
+          true
+        } catch (e: Exception) {
+          Log.e(TAG, "Failed to copy video", e)
+          runCatching { android.provider.DocumentsContract.deleteDocument(resolver, dest) }
+          false
+        }
+      }
+
   /** Saves a still photo into Pictures/StageCam as a JPEG. */
   suspend fun savePhoto(context: Context, bitmap: Bitmap, baseName: String): Uri? =
       withContext(Dispatchers.IO) {

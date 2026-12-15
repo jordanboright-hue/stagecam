@@ -9,6 +9,9 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.SystemClock
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
@@ -41,6 +44,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -65,6 +69,7 @@ import com.meta.wearable.dat.externalsampleapps.cameraaccess.camera.CameraUiStat
 import com.meta.wearable.dat.externalsampleapps.cameraaccess.camera.SplitsVideoState
 import com.meta.wearable.dat.externalsampleapps.cameraaccess.camera.StagePhase
 import com.meta.wearable.dat.externalsampleapps.cameraaccess.camera.StageResultUi
+import com.meta.wearable.dat.externalsampleapps.cameraaccess.stagecam.GallerySaver
 import com.meta.wearable.dat.externalsampleapps.cameraaccess.stagecam.StageLog
 import com.meta.wearable.dat.externalsampleapps.cameraaccess.stagecam.StageResult
 import kotlinx.coroutines.coroutineScope
@@ -464,7 +469,7 @@ fun StageResultCard(
           CardButton("Share clip", Modifier.weight(1f)) { shareVideo(context, clip) }
         }
         if (r != null && r.beepAt != null && r.count > 0) {
-          SplitsVideoRow(stage.splitsVideo, onMakeSplitsVideo, context)
+          SplitsVideoRow(stage.name, stage.splitsVideo, onMakeSplitsVideo, context)
         }
       }
     }
@@ -479,9 +484,27 @@ private fun Message(text: String) {
   Text(text, color = Color.White, fontSize = 17.sp, modifier = Modifier.padding(top = 8.dp))
 }
 
-/** The splits video: a button to make it, its progress, then buttons to open or share it. */
+/**
+ * The splits video: a button to make it, its progress, then buttons to open, share or save it.
+ * Save opens Android's "Save to" picker (Downloads, Drive, a USB stick…) and copies it there.
+ */
 @Composable
-private fun SplitsVideoRow(state: SplitsVideoState, onMake: () -> Unit, context: Context) {
+private fun SplitsVideoRow(name: String, state: SplitsVideoState, onMake: () -> Unit, context: Context) {
+  val scope = rememberCoroutineScope()
+  val saved = (state as? SplitsVideoState.Saved)?.uri
+  val saveTo =
+      rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("video/mp4")) { dest ->
+        if (dest == null || saved == null) return@rememberLauncherForActivityResult
+        scope.launch {
+          val ok = GallerySaver.copy(context, saved, dest)
+          Toast.makeText(
+                  context,
+                  if (ok) "Splits video saved" else "Couldn't save the splits video",
+                  Toast.LENGTH_SHORT,
+              )
+              .show()
+        }
+      }
   Column(modifier = Modifier.padding(top = 10.dp).testTag("make_splits_video")) {
     when (state) {
       SplitsVideoState.Idle ->
@@ -506,6 +529,13 @@ private fun SplitsVideoRow(state: SplitsVideoState, onMake: () -> Unit, context:
           CardButton("Share splits video", Modifier.weight(1f), highlight = true) {
             shareVideo(context, state.uri)
           }
+        }
+        CardButton(
+            "Save video to…",
+            Modifier.fillMaxWidth().padding(top = 10.dp).testTag("save_splits_video"),
+            highlight = true,
+        ) {
+          runCatching { saveTo.launch("${name}_splits.mp4") }
         }
       }
     }
