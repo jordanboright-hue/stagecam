@@ -21,6 +21,7 @@ import kotlinx.coroutines.withContext
 object StageAnalyzer {
   private const val TAG = "StageCam:Analyzer"
   private const val FOLDER = "StageCam"
+  private const val MAX_STAGE_S = 300.0
 
   /** Mono samples and their rate, or null if the clip has no sound. */
   class Sound(val samples: FloatArray, val sampleRate: Int)
@@ -29,15 +30,21 @@ object StageAnalyzer {
       withContext(Dispatchers.Default) {
         val sound =
             try {
-              decode(context, clip)
+              // A stage is over well within MAX_STAGE_S of the beep. Reading only that much keeps a
+              // clip that was left recording from running the app out of memory.
+              decode(context, clip, maxSeconds = (beepHint ?: 0.0) + MAX_STAGE_S)
             } catch (e: Exception) {
               Log.w(TAG, "Couldn't read the clip's sound", e)
+              null
+            } catch (e: OutOfMemoryError) {
+              Log.w(TAG, "Not enough memory to read the clip's sound", e)
               null
             } ?: return@withContext null
         ShotDetector.analyze(sound.samples, sound.sampleRate, beepHint)
       }
 
-  fun decode(context: Context, uri: Uri): Sound? {
+  /** Decodes the clip's sound, stopping after [maxSeconds] of it. */
+  fun decode(context: Context, uri: Uri, maxSeconds: Double = Double.MAX_VALUE): Sound? {
     val extractor = MediaExtractor()
     try {
       extractor.setDataSource(context, uri, null)
@@ -92,6 +99,7 @@ object StageAnalyzer {
               }
               codec.releaseOutputBuffer(outIdx, false)
               if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) break
+              if (n >= maxSeconds * rate) break
             }
           }
         }
