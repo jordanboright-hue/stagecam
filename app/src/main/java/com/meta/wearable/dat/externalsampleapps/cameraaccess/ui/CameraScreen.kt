@@ -126,6 +126,7 @@ fun CameraScreen(
   var showStartStream by remember { mutableStateOf(false) }
   var showTools by remember { mutableStateOf(false) }
   var showStages by remember { mutableStateOf(false) }
+  var showStartSettings by remember { mutableStateOf(false) }
 
   val requiredUpdate =
       when {
@@ -145,9 +146,13 @@ fun CameraScreen(
     view.keepScreenOn = ui.stageActive
     onDispose { view.keepScreenOn = false }
   }
-  // Back closes the stage list or times card, and does nothing while a stage runs.
-  BackHandler(enabled = showStages || ui.stageResult != null) {
-    if (ui.stageResult != null) cameraViewModel.dismissStageResult() else showStages = false
+  // Back closes the times card, start settings or stage list, and does nothing while a stage runs.
+  BackHandler(enabled = showStages || showStartSettings || ui.stageResult != null) {
+    when {
+      ui.stageResult != null -> cameraViewModel.dismissStageResult()
+      showStartSettings -> showStartSettings = false
+      else -> showStages = false
+    }
   }
   BackHandler(enabled = ui.stageActive) {}
 
@@ -199,11 +204,7 @@ fun CameraScreen(
           onToggleStage = { cameraViewModel.toggleStage(onRequestRecordAudioPermission) },
           onStageMinus = { cameraViewModel.changeStageNumber(-1) },
           onStagePlus = { cameraViewModel.changeStageNumber(1) },
-          onToggleVoicePrompt = cameraViewModel::toggleStageVoicePrompt,
-          onSetExternalBeep = cameraViewModel::setStageExternalBeep,
-          onSetDelay = cameraViewModel::setStageDelay,
-          onSetBeepVolume = cameraViewModel::setStageBeepVolume,
-          onTestBeep = cameraViewModel::testStageBeep,
+          onShowStartSettings = { showStartSettings = true },
           onUpdateFirmware = { activity?.let { wearablesViewModel.openFirmwareUpdate(it) } },
           onUpdateDATApp = {
             if (activity?.let { wearablesViewModel.openDATGlassesAppUpdate(it) } == true) {
@@ -233,6 +234,18 @@ fun CameraScreen(
           stages = ui.stages,
           onOpen = cameraViewModel::openStage,
           onDismiss = { showStages = false },
+      )
+    }
+
+    if (showStartSettings && !ui.stageActive) {
+      StartSettingsSheet(
+          ui = ui,
+          onDismiss = { showStartSettings = false },
+          onToggleVoicePrompt = cameraViewModel::toggleStageVoicePrompt,
+          onSetExternalBeep = cameraViewModel::setStageExternalBeep,
+          onSetDelay = cameraViewModel::setStageDelay,
+          onSetBeepVolume = cameraViewModel::setStageBeepVolume,
+          onTestBeep = cameraViewModel::testStageBeep,
       )
     }
 
@@ -544,11 +557,7 @@ private fun BottomBar(
     onToggleStage: () -> Unit,
     onStageMinus: () -> Unit,
     onStagePlus: () -> Unit,
-    onToggleVoicePrompt: () -> Unit,
-    onSetExternalBeep: (Boolean) -> Unit,
-    onSetDelay: (Long, Long, Boolean) -> Unit,
-    onSetBeepVolume: (Float, Boolean) -> Unit,
-    onTestBeep: () -> Unit,
+    onShowStartSettings: () -> Unit,
     onUpdateFirmware: () -> Unit,
     onUpdateDATApp: () -> Unit,
     showStartStream: Boolean,
@@ -599,11 +608,7 @@ private fun BottomBar(
           toolsShown = showTools,
           onStageMinus = onStageMinus,
           onStagePlus = onStagePlus,
-          onToggleVoicePrompt = onToggleVoicePrompt,
-          onSetExternalBeep = onSetExternalBeep,
-          onSetDelay = onSetDelay,
-          onSetBeepVolume = onSetBeepVolume,
-          onTestBeep = onTestBeep,
+          onShowStartSettings = onShowStartSettings,
           onStartStage = onToggleStage,
           onConnect = onConnect,
           onShowStages = onShowStages,

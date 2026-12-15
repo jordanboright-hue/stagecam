@@ -891,24 +891,35 @@ class CameraViewModel(
     _uiState.update { it.copy(stageExternalBeep = external) }
   }
 
-  /** Sets the app beep's random delay range. [save] writes it once the slider is let go. */
+  /**
+   * Sets the app beep's random delay range. [save] writes it once the slider is let go. Saving
+   * keeps what is on screen: the values the slider passes when it is let go can be one step old,
+   * which would snap it back a notch.
+   */
   fun setStageDelay(minMs: Long, maxMs: Long, save: Boolean) {
     if (_uiState.value.stagePhase != StagePhase.IDLE) return
-    _uiState.update { it.copy(stageDelayMinMs = minMs, stageDelayMaxMs = maxOf(minMs, maxMs)) }
     if (save) {
       stagePrefs
           .edit()
           .putLong(PREF_DELAY_MIN_MS, _uiState.value.stageDelayMinMs)
           .putLong(PREF_DELAY_MAX_MS, _uiState.value.stageDelayMaxMs)
           .apply()
+    } else {
+      _uiState.update { it.copy(stageDelayMinMs = minMs, stageDelayMaxMs = maxOf(minMs, maxMs)) }
     }
   }
 
-  /** Sets the app beep's volume, 0..1. [save] writes it once the slider is let go. */
+  /**
+   * Sets the app beep's volume, 0..1. [save] writes it once the slider is let go, keeping what is
+   * on screen (see [setStageDelay]).
+   */
   fun setStageBeepVolume(volume: Float, save: Boolean) {
     if (_uiState.value.stagePhase != StagePhase.IDLE) return
-    _uiState.update { it.copy(stageBeepVolume = volume.coerceIn(0.1f, 1f)) }
-    if (save) stagePrefs.edit().putFloat(PREF_BEEP_VOLUME, _uiState.value.stageBeepVolume).apply()
+    if (save) {
+      stagePrefs.edit().putFloat(PREF_BEEP_VOLUME, _uiState.value.stageBeepVolume).apply()
+    } else {
+      _uiState.update { it.copy(stageBeepVolume = volume.coerceIn(0.1f, 1f)) }
+    }
   }
 
   /** Plays the app beep at the chosen volume, to check it before a stage. */
