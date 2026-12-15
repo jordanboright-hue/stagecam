@@ -85,6 +85,13 @@ data class CameraUiState(
     val stagePhase: StagePhase = StagePhase.IDLE,
     // StageCam: speak "Shooter ready / Standby" before the random delay and beep.
     val stageVoicePrompt: Boolean = true,
+    // StageCam: the RO's shot timer gives the start beep, so the app records without its own prompt
+    // or beep and finds the timer's beep in the clip's sound.
+    val stageExternalBeep: Boolean = false,
+    // StageCam: the app beep's random delay range (after "Standby") and volume (0..1).
+    val stageDelayMinMs: Long = 1_000L,
+    val stageDelayMaxMs: Long = 4_000L,
+    val stageBeepVolume: Float = 1f,
     // StageCam: short confirmation after a capture is saved to the gallery.
     val savedMessage: String? = null,
     // StageCam: today's timed stages, newest first, and the one whose times are open.

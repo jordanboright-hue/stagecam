@@ -191,6 +191,74 @@ class ShotDetectorTest {
     }
   }
 
+  /** A stage started by the RO's timer: no app beep, so no hint. */
+  private fun roStage(
+      shots: List<Double>,
+      beepAt: Double = 3.0,
+      hz: Double = 2800.0,
+      band: Double = 7000.0,
+      extra: Clip.() -> Unit = {},
+  ): Clip {
+    val c = Clip(beepAt + (shots.maxOrNull() ?: 0.0) + 2.0, sr)
+    c.noise(0.004f)
+    c.voice(0.6, 0.9, 0.25f) // RO: "Are you ready?"
+    c.voice(1.9, 0.6, 0.25f) // RO: "Standby"
+    c.beep(beepAt, hz = hz)
+    shots.forEach { c.shot(beepAt + it) }
+    c.extra()
+    c.lowPass(band)
+    c.clip()
+    return c
+  }
+
+  @Test
+  fun roTimerBeepStartsTheStageWithoutAHint() {
+    val shots = listOf(1.35, 1.62, 1.90, 3.10)
+    for (hz in listOf(1800.0, 2800.0, 3400.0)) {
+      val r = ShotDetector.analyze(roStage(shots, hz = hz).x, sr, beepHint = null)
+      assertTrue("$hz Hz beep heard", r.beepHeard)
+      assertEquals("$hz Hz", 3.0, r.beepAt!!, 0.02)
+      assertTimes(shots, r.shots, tol = 0.02)
+    }
+  }
+
+  @Test
+  fun roTimerBeepOverNarrowbandBluetooth() {
+    val shots = listOf(1.3, 1.6)
+    val r = ShotDetector.analyze(roStage(shots, hz = 2500.0, band = 3400.0).x, sr, beepHint = null)
+    assertEquals(3.0, r.beepAt!!, 0.02)
+    assertTimes(shots, r.shots, tol = 0.02)
+  }
+
+  @Test
+  fun quieterTimerInTheNextBayIsNotTheRoTimer() {
+    val shots = listOf(1.3, 1.6)
+    val c = roStage(shots) { beep(2.55, hz = 3200.0, len = 0.3, level = 0.08f) }
+    val r = ShotDetector.analyze(c.x, sr, beepHint = null)
+    assertEquals(3.0, r.beepAt!!, 0.02)
+    assertTimes(shots, r.shots, tol = 0.02)
+  }
+
+  @Test
+  fun anEarlierTimerBeepIsNotTheStartBeep() {
+    // The RO's timer went off once before the real start (a false start, or the RO checking it).
+    // The start beep is the last one before the shooting begins.
+    val shots = listOf(1.3, 1.6, 2.4)
+    val c = roStage(shots, beepAt = 7.0) { beep(3.5, hz = 2800.0) }
+    val r = ShotDetector.analyze(c.x, sr, beepHint = null)
+    assertEquals(7.0, r.beepAt!!, 0.02)
+    assertTimes(shots, r.shots, tol = 0.02)
+  }
+
+  @Test
+  fun aLouderBeepAfterTheStageDoesNotReplaceTheStartBeep() {
+    val shots = listOf(1.3, 1.6)
+    val c = roStage(shots) { beep(3.0 + 3.0, hz = 2800.0, level = 0.5f) } // timer's review beep
+    val r = ShotDetector.analyze(c.x, sr, beepHint = null)
+    assertEquals(3.0, r.beepAt!!, 0.02)
+    assertTimes(shots, r.shots, tol = 0.02)
+  }
+
   @Test
   fun silenceGivesNoShots() {
     val c = Clip(6.0, sr)
