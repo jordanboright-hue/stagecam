@@ -39,12 +39,17 @@ android {
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
     // Meta Wearables Device Access Toolkit Setup
-    // Without Developer Mode, these values need to be set with credentials from the app registered
-    // in Wearables Developer Center
+    // Meta's guide: dev builds use "0" for both values (Developer Mode skips attestation).
+    // Release-channel or published builds need the real app ID and client token from
+    // Wearables Developer Center, set in local.properties or as CI env vars.
     manifestPlaceholders["mwdat_application_id"] =
-        localProperties.getProperty("mwdat_application_id", "")
+        localProperties.getProperty("mwdat_application_id")
+            ?: System.getenv("MWDAT_APPLICATION_ID")?.takeIf { it.isNotBlank() }
+            ?: "0"
     manifestPlaceholders["mwdat_client_token"] =
-        localProperties.getProperty("mwdat_client_token", "")
+        localProperties.getProperty("mwdat_client_token")
+            ?: System.getenv("MWDAT_CLIENT_TOKEN")?.takeIf { it.isNotBlank() }
+            ?: "0"
   }
 
   // A fixed debug key, so each new APK from GitHub installs over the last one.

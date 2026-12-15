@@ -20,14 +20,14 @@ Access Toolkit (DAT) 1.1.0. Forked from Meta's `CameraAccess` sample.
 ## One-time setup
 
 1. Pair the glasses in the **Meta AI** app. Its SDK needs that app installed for pairing and permissions.
-2. In Meta AI, open **Settings > App Info** and tap the version number 5 times. Then turn on **Developer Mode**.
+2. Turn on **Developer Mode** (since Dec 9, 2026 Meta requires a verified developer account first):
+   1. Sign in at [Wearables Developer Center](https://wearables.developer.meta.com/devcenter/), accept the Acceptable Use Policy and create an organization.
+   2. Verify it. As an individual, use [identity verification](https://wearables.developer.meta.com/docs/develop/verification/identity/) (photo ID + live selfie).
+   3. Designate your test account: **Team > Members**, tap **Connect** on your row, enter the email of the Meta account the Meta AI app is signed in to, tap **Get link**, open the link while signed in to that account and accept.
+   4. In Meta AI (signed in to that account), open **Settings > App Info**, tap the version number 5 times, turn on the toggle and tap **Enable**.
 3. Install Android Studio (Narwhal 2025.1.1 or newer) with JDK 17+ and Android SDK 36.
 4. Open this folder in Android Studio and let Gradle sync. The SDK downloads from Maven Central.
-5. In Developer Mode, the app ID and client token can stay blank. To skip a warning, add these lines to `local.properties`:
-   ```
-   mwdat_application_id=0
-   mwdat_client_token=0
-   ```
+5. In Developer Mode the app ID and client token default to `0`, as Meta's guide says for dev builds. For a release-channel build, put the real values from Developer Center in `local.properties` (`mwdat_application_id=...`, `mwdat_client_token=...`) or the `MWDAT_APPLICATION_ID` / `MWDAT_CLIENT_TOKEN` env vars.
 6. Turn on USB debugging on your phone (Android 12+), plug it in, and press **Run**.
 7. In the app, tap **Connect my glasses**. Meta AI opens; approve the connection and you're sent back to the app.
    Then tap **Start session**, **Preview**, and record or start a stage.

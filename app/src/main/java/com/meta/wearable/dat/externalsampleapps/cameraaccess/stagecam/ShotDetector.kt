@@ -97,8 +97,9 @@ object ShotDetector {
 
   /**
    * The start beep: a steady, loud, pure tone of 120 ms or more. Returns (start, end) in seconds.
-   * With [hint], only tones from 1 s before to 1.5 s after it count, and the one closest to our
-   * 2 kHz is taken.
+   * With [hint], only tones from 2 s before to 1.5 s after it count, they must be within
+   * [HINT_HZ_TOLERANCE] of our 2 kHz, and the closest one is taken. The window reaches further back
+   * than forward because the hint runs late: the mic takes a moment to start after the clip does.
    */
   fun findBeep(x: FloatArray, sr: Int, hint: Double? = null, beepHz: Double = BEEP_HZ): Pair<Double, Double>? {
     val fr = (sr * 0.01).roundToInt()
@@ -120,11 +121,14 @@ object ShotDetector {
     val sorted = rms.sortedArray()
     val noise = sorted[(n * 0.5).toInt()].takeIf { it > 0f } ?: 1e-4f
     fun tone(f: Int) = rms[f] > max(noise * 5, 0.01f) && pk[f] / rms[f] < 3
-    val lo = if (hint == null) 0 else max(0, ((hint - 1.0) * 100).toInt())
-    val hi = if (hint == null) n else min(n, ((hint + 1.5) * 100).toInt())
+    val lo = if (hint == null) 0 else max(0, ((hint - HINT_BEFORE_S) * 100).toInt())
+    val hi = if (hint == null) n else min(n, ((hint + HINT_AFTER_S) * 100).toInt())
     var best: Pair<Double, Double>? = null
     var bestErr = Double.MAX_VALUE
     var f = lo
+    // The window can open part-way through a tone. Back up to where that tone starts, or the beep
+    // would be timed late and every shot time would come out short.
+    if (f < hi && tone(f)) while (f > 0 && tone(f - 1)) f--
     while (f < hi) {
       if (!tone(f)) {
         f++
@@ -144,7 +148,9 @@ object ShotDetector {
           val span = f * fr / sr.toDouble() to (e + 1) * fr / sr.toDouble()
           if (hint == null) return span
           val err = abs(hz - beepHz)
-          if (err < bestErr) {
+          // Another bay's timer has its own pitch. Without this, it would be taken for ours
+          // whenever the glasses' echo cancelling removed our beep.
+          if (err <= HINT_HZ_TOLERANCE && err < bestErr) {
             bestErr = err
             best = span
           }
@@ -244,6 +250,12 @@ object ShotDetector {
     val rel = 0.85 - 0.05 * (sensitivity.coerceIn(1, 10) - 1)
     return fading.filter { it.e >= top * rel }.map { it.t }
   }
+
+  private const val HINT_BEFORE_S = 2.0
+  private const val HINT_AFTER_S = 1.5
+
+  /** With a hint, how far a tone's pitch may be from our beep's and still count as our beep. */
+  const val HINT_HZ_TOLERANCE = 400.0
 
   /** A peak this close to full scale is treated as clipped. */
   private const val CLIP = 0.95f

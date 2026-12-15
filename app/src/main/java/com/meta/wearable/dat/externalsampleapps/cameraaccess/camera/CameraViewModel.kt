@@ -159,6 +159,8 @@ class CameraViewModel(
   private var pendingIsStage = false
   // Seconds from the clip's start to when the app played the beep (null until the beep plays).
   @Volatile private var pendingBeepOffset: Double? = null
+  // True while a stop is finalizing the clip, so a second stop can't run alongside it.
+  private var stoppingRecording = false
 
   private var sessionStateJob: Job? = null
   private var sessionErrorJob: Job? = null
@@ -718,15 +720,27 @@ class CameraViewModel(
     _uiState.update {
       it.copy(stagePhase = StagePhase.STANDBY, stageBeepAtMs = null, openStageName = null)
     }
-    startVideoRecording(requestRecordAudioPermission)
+    // If the stage is cancelled while the mic permission prompt is up, don't start recording once
+    // the prompt is answered.
+    val starting =
+        launchVideoRecording(requestRecordAudioPermission) {
+          _uiState.value.stagePhase == StagePhase.STANDBY
+        }
     stageJob = viewModelScope.launch {
+      // The mic permission prompt can stay up as long as the user likes, so wait for it before
+      // starting the clock on the recording.
+      starting?.join()
       // Wait until the clip is actually writing so the start signal is on the video.
       val writing =
-          withTimeoutOrNull(8_000L) { videoRecorder.hasStartedWriting.first { it } } ?: false
+          videoRecorder.isRecording.value &&
+              (withTimeoutOrNull(8_000L) { videoRecorder.hasStartedWriting.first { it } } ?: false)
       if (!writing) {
         _uiState.update { it.copy(stagePhase = StagePhase.IDLE) }
         buzz(BUZZ_STOP)
         wearablesViewModel.setRecentError("Recording didn't start, so the stage was cancelled")
+        // stopVideoRecording() cancels stageJob, which is this coroutine. Let go of it first, or
+        // the stop would be cancelled part-way and leave the clip open and the glasses mic on.
+        stageJob = null
         if (videoRecorder.isRecording.value) stopVideoRecording()
         return@launch
       }
@@ -825,12 +839,23 @@ class CameraViewModel(
   }
 
   fun startVideoRecording(requestRecordAudioPermission: suspend () -> Boolean) {
-    if (!_uiState.value.isStreaming || _uiState.value.isRecording) return
-    viewModelScope.launch {
+    launchVideoRecording(requestRecordAudioPermission)
+  }
+
+  /**
+   * Starts recording and returns the job doing it (null if it can't start now). [stillWanted] is
+   * asked again after the mic permission prompt, which can stay up for a long time.
+   */
+  private fun launchVideoRecording(
+      requestRecordAudioPermission: suspend () -> Boolean,
+      stillWanted: () -> Boolean = { true },
+  ): Job? {
+    if (!_uiState.value.isStreaming || _uiState.value.isRecording) return null
+    return viewModelScope.launch {
       // Request the mic permission only when sound-in-video is on; record video-only if it's off or
       // the user declines. The prompt appears in context on the first record with the mic on.
       val includeAudio = _uiState.value.includeAudioInStream && requestRecordAudioPermission()
-      if (!_uiState.value.isStreaming || _uiState.value.isRecording) return@launch
+      if (!_uiState.value.isStreaming || _uiState.value.isRecording || !stillWanted()) return@launch
       // If the user wanted sound but denied the mic, reflect it so the mic icon doesn't stay "on".
       if (_uiState.value.includeAudioInStream && !includeAudio) {
         _uiState.update { it.copy(includeAudioInStream = false) }
@@ -846,7 +871,18 @@ class CameraViewModel(
   }
 
   suspend fun stopVideoRecording() {
-    if (!_uiState.value.isRecording) return
+    // A second stop while the first is still finalizing (a double tap, or the stream ending just
+    // after a tap) would find nothing left to stop and report a failed recording.
+    if (!_uiState.value.isRecording || stoppingRecording) return
+    stoppingRecording = true
+    try {
+      finishVideoRecording()
+    } finally {
+      stoppingRecording = false
+    }
+  }
+
+  private suspend fun finishVideoRecording() {
     // The writer starts on the first keyframe. If stop lands just before that frame, wait briefly
     // so even a quick recording finalizes to a file instead of being discarded.
     var waited = 0L
@@ -864,7 +900,15 @@ class CameraViewModel(
     stageJob = null
     stageTimer.stop()
     _uiState.update { it.copy(stagePhase = StagePhase.IDLE, stageBeepAtMs = null) }
-    when (val result = videoRecorder.stopRecording()) {
+    val result =
+        try {
+          videoRecorder.stopRecording()
+        } finally {
+          // The clip is closed. Saving it below can take a while and a new recording may start
+          // meanwhile, which must be stoppable.
+          stoppingRecording = false
+        }
+    when (result) {
       is RecordingResult.Completed -> {
         // Copy to the gallery before showing the preview, whose dismiss deletes the temp file.
         val saved = GallerySaver.saveVideo(getApplication(), result.uri, name)

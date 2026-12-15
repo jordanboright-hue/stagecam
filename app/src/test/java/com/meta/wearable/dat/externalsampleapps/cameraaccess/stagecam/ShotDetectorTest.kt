@@ -166,6 +166,32 @@ class ShotDetectorTest {
   }
 
   @Test
+  fun anotherTimersBeepIsNotOursWhenOursWasRemoved() {
+    // Echo cancelling took our beep out, and the next bay's timer went off 0.75 s before it.
+    val c = Clip(8.0, sr)
+    c.noise(0.004f)
+    c.beep(3.3, hz = 3200.0)
+    listOf(1.3, 1.6).forEach { c.shot(4.05 + it) }
+    c.clip()
+    val r = ShotDetector.analyze(c.x, sr, beepHint = 4.05)
+    assertFalse(r.beepHeard)
+    assertEquals(4.05, r.beepAt!!, 1e-9)
+    assertTimes(listOf(1.3, 1.6), r.shots, tol = 0.02)
+  }
+
+  @Test
+  fun beepIsTimedFromItsStartWhenTheHintRunsLate() {
+    // The mic starts a moment after the clip, so the app's idea of the beep time runs late.
+    val shots = listOf(1.3, 1.6)
+    for (late in listOf(0.5, 0.9, 1.1, 1.3, 1.6)) {
+      val r = ShotDetector.analyze(stage(shots).x, sr, beepHint = 4.0 + late)
+      assertTrue("hint $late s late", r.beepHeard)
+      assertEquals("hint $late s late", 4.0, r.beepAt!!, 0.02)
+      assertTimes(shots, r.shots, tol = 0.02)
+    }
+  }
+
+  @Test
   fun silenceGivesNoShots() {
     val c = Clip(6.0, sr)
     c.noise(0.003f)
