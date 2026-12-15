@@ -33,7 +33,21 @@ data class StageResultUi(
     val name: String,
     val result: com.meta.wearable.dat.externalsampleapps.cameraaccess.stagecam.StageResult?,
     val analyzing: Boolean = false,
+    /** The saved clip in the gallery, for making the splits video. */
+    val clip: Uri? = null,
+    val splitsVideo: SplitsVideoState = SplitsVideoState.Idle,
 )
+
+/** StageCam: making the copy of a stage clip with the timer and splits drawn on it. */
+sealed interface SplitsVideoState {
+  data object Idle : SplitsVideoState
+
+  data class Making(val percent: Int) : SplitsVideoState
+
+  data object Saved : SplitsVideoState
+
+  data object Failed : SplitsVideoState
+}
 
 /** StageCam: where the stage start sequence is. */
 enum class StagePhase {

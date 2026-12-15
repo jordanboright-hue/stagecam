@@ -46,6 +46,7 @@ import com.meta.wearable.dat.core.types.Permission
 import com.meta.wearable.dat.core.types.PermissionStatus
 import com.meta.wearable.dat.externalsampleapps.cameraaccess.R
 import com.meta.wearable.dat.externalsampleapps.cameraaccess.stagecam.GallerySaver
+import com.meta.wearable.dat.externalsampleapps.cameraaccess.stagecam.SplitsVideoMaker
 import com.meta.wearable.dat.externalsampleapps.cameraaccess.stagecam.StageAnalyzer
 import com.meta.wearable.dat.externalsampleapps.cameraaccess.stagecam.StageTimer
 import com.meta.wearable.dat.externalsampleapps.cameraaccess.stream.AudioInputHandler
@@ -687,8 +688,33 @@ class CameraViewModel(
       val result = StageAnalyzer.analyze(app, clip, beepOffset)
       if (result != null) StageAnalyzer.saveSummary(app, name, result)
       _uiState.update {
-        if (it.stageResult?.name == name) it.copy(stageResult = StageResultUi(name, result))
+        if (it.stageResult?.name == name) it.copy(stageResult = StageResultUi(name, result, clip = clip))
         else it
+      }
+    }
+  }
+
+  /** Makes a copy of the stage clip with the timer and splits drawn on it, in Movies/StageCam. */
+  fun makeSplitsVideo() {
+    val stage = _uiState.value.stageResult ?: return
+    val result = stage.result ?: return
+    val clip = stage.clip ?: return
+    if (stage.splitsVideo is SplitsVideoState.Making) return
+    fun setState(state: SplitsVideoState) =
+        _uiState.update {
+          if (it.stageResult?.name == stage.name) it.copy(stageResult = it.stageResult.copy(splitsVideo = state))
+          else it
+        }
+    setState(SplitsVideoState.Making(0))
+    // Not tied to the card: the copy keeps going if the card is closed.
+    viewModelScope.launch {
+      val saved =
+          SplitsVideoMaker.make(getApplication(), clip, stage.name, result) { pct ->
+            setState(SplitsVideoState.Making(pct))
+          }
+      setState(if (saved != null) SplitsVideoState.Saved else SplitsVideoState.Failed)
+      if (saved != null) {
+        _uiState.update { it.copy(savedMessage = "Saved ${stage.name}_splits to Movies/StageCam") }
       }
     }
   }

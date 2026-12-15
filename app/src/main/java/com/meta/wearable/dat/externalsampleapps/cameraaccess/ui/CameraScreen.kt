@@ -211,6 +211,7 @@ fun CameraScreen(
     StageResultCard(
         stage = ui.stageResult,
         onDismiss = cameraViewModel::dismissStageResult,
+        onMakeSplitsVideo = cameraViewModel::makeSplitsVideo,
         modifier = Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 120.dp, start = 12.dp, end = 12.dp),
     )
 
