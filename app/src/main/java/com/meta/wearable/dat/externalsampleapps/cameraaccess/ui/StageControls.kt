@@ -34,6 +34,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.meta.wearable.dat.externalsampleapps.cameraaccess.camera.CameraUiState
 import com.meta.wearable.dat.externalsampleapps.cameraaccess.camera.StagePhase
+import com.meta.wearable.dat.externalsampleapps.cameraaccess.camera.SplitsVideoState
 import com.meta.wearable.dat.externalsampleapps.cameraaccess.camera.StageResultUi
 import com.meta.wearable.dat.externalsampleapps.cameraaccess.stagecam.StageResult
 import kotlinx.coroutines.delay
@@ -147,7 +148,12 @@ private val TimerYellow = Color(0xFFFFCF1A)
  * split. Tap Close to dismiss.
  */
 @Composable
-fun StageResultCard(stage: StageResultUi?, onDismiss: () -> Unit, modifier: Modifier = Modifier) {
+fun StageResultCard(
+    stage: StageResultUi?,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+    onMakeSplitsVideo: () -> Unit = {},
+) {
   if (stage == null) return
   Column(
       modifier =
@@ -178,9 +184,39 @@ fun StageResultCard(stage: StageResultUi?, onDismiss: () -> Unit, modifier: Modi
               fontSize = 15.sp,
           )
       r.beepAt == null -> Text("Couldn't find the beep, so there are no times.", color = Color.White, fontSize = 15.sp)
-      else -> ResultBody(r)
+      else -> {
+        ResultBody(r)
+        if (r.count > 0 && stage.clip != null) SplitsVideoRow(stage.splitsVideo, onMakeSplitsVideo)
+      }
     }
   }
+}
+
+/** Button that makes a copy of the clip with the timer and splits drawn on it, then its progress. */
+@Composable
+private fun SplitsVideoRow(state: SplitsVideoState, onMake: () -> Unit) {
+  val text =
+      when (state) {
+        SplitsVideoState.Idle -> "Make splits video"
+        is SplitsVideoState.Making -> "Making splits video… ${state.percent}%"
+        SplitsVideoState.Saved -> "Splits video saved to Movies/StageCam"
+        SplitsVideoState.Failed -> "Couldn't make the splits video. Tap to try again"
+      }
+  val tappable = state is SplitsVideoState.Idle || state is SplitsVideoState.Failed
+  Text(
+      text,
+      color = if (tappable) Color.Black else Color.White,
+      fontSize = 15.sp,
+      fontWeight = FontWeight.SemiBold,
+      modifier =
+          Modifier.padding(top = 10.dp)
+              .fillMaxWidth()
+              .clip(RoundedCornerShape(10.dp))
+              .background(if (tappable) TimerYellow else Color.White.copy(alpha = 0.12f))
+              .then(if (tappable) Modifier.clickable(onClick = onMake) else Modifier)
+              .padding(horizontal = 12.dp, vertical = 10.dp)
+              .testTag("make_splits_video"),
+  )
 }
 
 @Composable
