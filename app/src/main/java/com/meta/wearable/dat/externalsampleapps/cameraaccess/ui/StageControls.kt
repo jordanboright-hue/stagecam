@@ -530,10 +530,10 @@ private fun SplitsVideoRow(name: String, state: SplitsVideoState, onMake: () -> 
             shareVideo(context, state.uri)
           }
         }
+        // Plain, not yellow: Open and Share are the usual next steps, this is the extra one.
         CardButton(
-            "Save video to…",
+            "Save splits video to…",
             Modifier.fillMaxWidth().padding(top = 10.dp).testTag("save_splits_video"),
-            highlight = true,
         ) {
           runCatching { saveTo.launch("${name}_splits.mp4") }
         }
