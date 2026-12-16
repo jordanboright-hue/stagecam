@@ -88,13 +88,17 @@ object ShotDetector {
    * @param sensitivity 1..10, like Shot Timer's Video tab: higher keeps quieter bangs
    */
   fun analyze(x: FloatArray, sr: Int, beepHint: Double?, sensitivity: Int = 5): StageResult {
-    val beep = findBeep(x, sr, beepHint)
+    // A hint before the clip's sound starts: the RO's timer beeped before the clip did (heard live
+    // with voice commands on). The beep isn't in the clip, so time from the hint itself.
+    val beep = if (beepHint != null && beepHint < 0) null else findBeep(x, sr, beepHint)
     val beepStart = beep?.first ?: beepHint
     if (beepStart == null) return StageResult(null, false, emptyList())
     // Look for shots just after the beep ends (or ~0.45 s after the app's beep, its full length).
     val from = (beep?.second ?: (beepStart + 0.45)) + 0.05
     val shots = findShots(x, sr, from, sensitivity).map { it - beepStart }
-    return StageResult(beepStart, beep != null, shots)
+    // A beep before the clip was heard live, as it happened, so its time is as good as one found.
+    val heard = beep != null || beepStart < 0
+    return StageResult(beepStart, heard, shots)
   }
 
   /**

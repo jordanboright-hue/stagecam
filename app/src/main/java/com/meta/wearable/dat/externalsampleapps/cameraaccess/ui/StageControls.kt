@@ -108,6 +108,8 @@ private fun stageLabel(number: Int): String = String.format(java.util.Locale.US,
  *     [−] Stage 03 [+]            Voice [on]
  *     Start beep        [ App | RO timer ]
  *     Delay 1.0–4.0 s · Volume 100%   Adjust     (App only; Adjust opens the sliders)
+ *     Voice commands                      [on]
+ *     Say "Ready" or "StageCam start". "StageCam stop" stops.
  *     [            START STAGE            ]
  *     Today's stages (4)       Camera tools
  *
@@ -122,6 +124,7 @@ fun StagePanel(
     onStagePlus: () -> Unit,
     onToggleVoicePrompt: () -> Unit,
     onSetExternalBeep: (Boolean) -> Unit,
+    onSetVoiceCommands: (Boolean) -> Unit,
     onSetDelay: (minMs: Long, maxMs: Long, save: Boolean) -> Unit,
     onSetBeepVolume: (volume: Float, save: Boolean) -> Unit,
     onTestBeep: () -> Unit,
@@ -195,6 +198,8 @@ fun StagePanel(
       }
     }
 
+    VoiceCommandsRow(ui, editable, onSetVoiceCommands)
+
     PrimaryButton(ui, hasActiveDevice, onStartStage, onConnect)
 
     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -209,6 +214,49 @@ fun StagePanel(
           onClick = onToggleTools,
           modifier = Modifier.testTag("camera_tools_button"),
       )
+    }
+  }
+}
+
+/**
+ * Voice commands switch, and one line on what to say. The RO's "Are you ready?" starts a stage
+ * timed by their timer; the shooter's "Ready" starts one with the app's beep.
+ */
+@Composable
+private fun VoiceCommandsRow(ui: CameraUiState, editable: Boolean, onSet: (Boolean) -> Unit) {
+  Column {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+      Text("Voice commands", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+      Spacer(Modifier.weight(1f))
+      Switch(
+          checked = ui.stageVoiceCommands,
+          onCheckedChange = onSet,
+          enabled = editable,
+          colors =
+              SwitchDefaults.colors(
+                  checkedThumbColor = Color.White,
+                  checkedTrackColor = StageGreen,
+                  uncheckedThumbColor = Color.White,
+                  uncheckedTrackColor = Color.White.copy(alpha = 0.2f),
+                  uncheckedBorderColor = Color.White.copy(alpha = 0.6f),
+              ),
+          modifier = Modifier.testTag("voice_commands_switch"),
+      )
+    }
+    if (ui.stageVoiceCommands) {
+      val start =
+          if (ui.stageExternalBeep) "Starts when the RO asks \"Are you ready?\""
+          else "Say \"Ready\" or \"StageCam start\""
+      val (text, color) =
+          when {
+            !ui.includeAudioInStream ->
+                "The glasses mic is off. Turn it on in Camera tools to use voice commands." to
+                    StageAmber
+            !ui.isStreaming -> "Listens once the glasses are live." to Dim
+            !ui.voiceListening -> "Opening the glasses mic…" to Dim
+            else -> "$start. \"StageCam stop\" stops." to Dim
+          }
+      Text(text, color = color, fontSize = 15.sp)
     }
   }
 }
@@ -477,7 +525,8 @@ fun StageLockOverlay(ui: CameraUiState, onStop: () -> Unit, modifier: Modifier =
     )
     Spacer(Modifier.height(12.dp))
     Text(
-        "The screen is locked while the stage runs.",
+        if (ui.voiceListening) "The screen is locked. Say \"StageCam stop\" or hold to stop."
+        else "The screen is locked while the stage runs.",
         color = Dim,
         fontSize = 15.sp,
         textAlign = TextAlign.Center,

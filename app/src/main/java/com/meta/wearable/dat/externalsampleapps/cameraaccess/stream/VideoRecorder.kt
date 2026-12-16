@@ -127,6 +127,24 @@ class VideoRecorder(
    */
   @Volatile var pcmListener: ((ByteArray, Int, Int) -> Unit)? = null
 
+  /**
+   * StageCam: where the clip's sound starts on the mic's sample count
+   * ([AudioInputHandler.bufferStartSample]), or null until its first sound is written. Lets a beep
+   * heard by the voice-command monitor be placed in the clip, even one heard before the clip began.
+   */
+  @Volatile var clipAudioStartSample: Long? = null
+    private set
+
+  /** StageCam: opens the glasses mic for voice commands (see [AudioInputHandler.startMonitoring]). */
+  suspend fun startMonitoring(): Boolean =
+      glassesAudioMutex.withLock {
+        withContext(Dispatchers.IO) { audioInputHandler?.startMonitoring() ?: false }
+      }
+
+  suspend fun stopMonitoring() {
+    glassesAudioMutex.withLock { withContext(Dispatchers.IO) { audioInputHandler?.stopMonitoring() } }
+  }
+
   fun setIncludeAudio(include: Boolean) {
     includeAudio = include
   }
@@ -162,9 +180,18 @@ class VideoRecorder(
       // Start the mic and elapsed timer aligned to the first keyframe so audio and duration line up
       // with the first decodable video sample; without the glasses mic, record video-only.
       if (audioReady) {
+        // Hand the mic's sound to the clip from this keyframe on. With voice commands on, the mic
+        // is already open, and sound from before this point would play ahead of the video.
+        val handler = audioInputHandler
+        handler?.pcmDataCallback = { data, offset, size ->
+          if (clipAudioStartSample == null) clipAudioStartSample = handler.bufferStartSample
+          videoCaptureHandler.writeAudioPcm(data, offset, size)
+          pcmListener?.invoke(data, offset, size)
+        }
         val audioStarted = audioInputHandler?.startRecording() ?: false
         if (!audioStarted) {
           Log.w(TAG, "Glasses mic unavailable; recording video only")
+          handler?.pcmDataCallback = null
           videoCaptureHandler.markAudioUnavailable()
           _audioActive.value = false
         } else {
@@ -202,6 +229,7 @@ class VideoRecorder(
     _isRecording.value = true
     _recordingElapsedSeconds.value = 0
     _hasStartedWriting.value = false
+    clipAudioStartSample = null
 
     // Temp-file creation, the SCO connect, and muxer/encoder setup are blocking I/O; keep them off
     // the main thread.
@@ -231,12 +259,6 @@ class VideoRecorder(
         }
     if (!started) return false
 
-    if (audioReady) {
-      audioInputHandler?.pcmDataCallback = { data, offset, size ->
-        videoCaptureHandler.writeAudioPcm(data, offset, size)
-        pcmListener?.invoke(data, offset, size)
-      }
-    }
     _audioActive.value = audioReady
     // Mic capture and the elapsed timer start on the first keyframe (see writeCompressedFrame).
     return audioReady

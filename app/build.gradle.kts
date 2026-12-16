@@ -97,6 +97,11 @@ dependencies {
   implementation(libs.mwdat.core)
   implementation(libs.mwdat.camera)
   implementation(libs.mwdat.mockdevice)
+  // StageCam voice commands: offline speech recognition (Vosk) and its small English model
+  // (~40 MB, packed into the APK's assets). JNA must be the Android AAR, with its native libs.
+  implementation(libs.vosk.android) { artifact { type = "aar" } }
+  implementation(libs.vosk.model.en)
+  implementation(libs.jna) { artifact { type = "aar" } }
   testImplementation(libs.junit)
   androidTestImplementation(libs.androidx.ui.test.junit4)
   androidTestImplementation(libs.androidx.test.uiautomator)

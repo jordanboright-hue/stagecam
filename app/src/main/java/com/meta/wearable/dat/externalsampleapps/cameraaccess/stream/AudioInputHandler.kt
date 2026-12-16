@@ -52,6 +52,25 @@ class AudioInputHandler(context: Context) {
   // PCM data is delivered to this callback (set by VideoRecorder to feed the AAC encoder).
   @Volatile var pcmDataCallback: ((ByteArray, Int, Int) -> Unit)? = null
 
+  // StageCam voice commands: every buffer also goes here while the mic is being monitored, whether
+  // or not a clip is recording. Called on the mic thread.
+  @Volatile var monitorCallback: ((ByteArray, Int, Int) -> Unit)? = null
+
+  // Samples captured since the mic was opened, and where the buffer now being delivered starts.
+  // Read [bufferStartSample] from inside a callback to place that buffer on one timeline shared by
+  // the clip and the voice listener.
+  @Volatile var bufferStartSample: Long = 0L
+    private set
+
+  // Two users can hold the mic open: the recorder (a clip with sound) and the voice-command
+  // monitor. Capture keeps running while either wants it.
+  @Volatile private var recorderWantsCapture = false
+  @Volatile private var monitoring = false
+
+  /** The mic is open and being monitored for voice commands. */
+  val isMonitoring: Boolean
+    get() = monitoring && _isRecording.value
+
   // Reference assigned on the caller thread (initializeAudioRecord/cleanup) and read on the
   // recording thread; @Volatile publishes those reads/writes safely.
   @Volatile private var audioRecord: AudioRecord? = null
@@ -254,6 +273,37 @@ class AudioInputHandler(context: Context) {
    * phone mic.
    */
   fun startRecording(): Boolean {
+    recorderWantsCapture = true
+    return startCapture()
+  }
+
+  /**
+   * StageCam: opens the glasses mic for voice commands, routing it first. PCM goes to
+   * [monitorCallback] until [stopMonitoring]. A clip can record at the same time from the same mic.
+   */
+  suspend fun startMonitoring(): Boolean {
+    monitoring = true
+    if (_isRecording.value) return true
+    if (!prepare()) {
+      monitoring = false
+      return false
+    }
+    if (!startCapture()) {
+      monitoring = false
+      if (!recorderWantsCapture) stopCapture()
+      return false
+    }
+    return true
+  }
+
+  /** Stops monitoring; the mic stays open if a clip is still recording from it. */
+  fun stopMonitoring() {
+    monitoring = false
+    monitorCallback = null
+    if (!recorderWantsCapture) stopCapture()
+  }
+
+  private fun startCapture(): Boolean {
     if (_isRecording.value) {
       return true
     }
@@ -279,6 +329,8 @@ class AudioInputHandler(context: Context) {
             }
 
             var wasInterruptedBySystem = false
+            var captured = 0L
+            bufferStartSample = 0L
             try {
               localAudioRecord.startRecording()
 
@@ -302,8 +354,11 @@ class AudioInputHandler(context: Context) {
                 when {
                   bytesRead > 0 -> {
                     if (recordingThreadActive) {
+                      bufferStartSample = captured
                       pcmDataCallback?.invoke(buffer, 0, bytesRead)
+                      monitorCallback?.invoke(buffer, 0, bytesRead)
                     }
+                    captured += bytesRead / 2
                   }
                   bytesRead == AudioRecord.ERROR_DEAD_OBJECT ||
                       bytesRead == AudioRecord.ERROR_INVALID_OPERATION ||
@@ -352,7 +407,17 @@ class AudioInputHandler(context: Context) {
     return true
   }
 
+  /**
+   * The recorder is done with the mic. Capture and the glasses route stay up while voice commands
+   * are being monitored; otherwise both are released.
+   */
   fun stopRecording() {
+    recorderWantsCapture = false
+    if (monitoring && _isRecording.value) return
+    stopCapture()
+  }
+
+  private fun stopCapture() {
     if (_isRecording.value) {
       recordingThreadActive = false
       _isRecording.value = false
@@ -378,7 +443,10 @@ class AudioInputHandler(context: Context) {
 
   fun cleanup() {
     pcmDataCallback = null
-    stopRecording()
+    monitorCallback = null
+    monitoring = false
+    recorderWantsCapture = false
+    stopCapture()
     _wasInterrupted.value = false
 
     removeRoutingListener()

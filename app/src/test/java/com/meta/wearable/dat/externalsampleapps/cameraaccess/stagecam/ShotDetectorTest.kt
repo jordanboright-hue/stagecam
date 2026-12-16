@@ -107,6 +107,22 @@ class ShotDetectorTest {
   }
 
   @Test
+  fun beepHeardLiveBeforeTheClipStartsTimesFromIt() {
+    // Voice commands heard the RO's timer 0.3 s before the clip's sound began. The clip has no
+    // beep, so shots are timed from that point.
+    val shots = listOf(1.20, 1.45, 2.10)
+    val c = Clip(4.0, sr)
+    c.noise(0.004f)
+    shots.forEach { c.shot(it - 0.3) }
+    c.lowPass(7000.0)
+    c.clip()
+    val r = ShotDetector.analyze(c.x, sr, beepHint = -0.3)
+    assertTrue(r.beepHeard)
+    assertEquals(-0.3, r.beepAt!!, 1e-9)
+    assertTimes(shots, r.shots, tol = 0.02)
+  }
+
+  @Test
   fun voicePromptsAreNotTheBeep() {
     val c = stage(listOf(1.0))
     val beep = ShotDetector.findBeep(c.x, sr, hint = null)

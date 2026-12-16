@@ -17,7 +17,9 @@
 package com.meta.wearable.dat.externalsampleapps.cameraaccess.camera
 
 import android.app.Application
+import android.Manifest
 import android.content.Context
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Matrix
@@ -53,6 +55,10 @@ import com.meta.wearable.dat.externalsampleapps.cameraaccess.stagecam.SplitsVide
 import com.meta.wearable.dat.externalsampleapps.cameraaccess.stagecam.StageAnalyzer
 import com.meta.wearable.dat.externalsampleapps.cameraaccess.stagecam.StageLog
 import com.meta.wearable.dat.externalsampleapps.cameraaccess.stagecam.StageTimer
+import com.meta.wearable.dat.externalsampleapps.cameraaccess.stagecam.VoiceAction
+import com.meta.wearable.dat.externalsampleapps.cameraaccess.stagecam.VoiceCommand
+import com.meta.wearable.dat.externalsampleapps.cameraaccess.stagecam.VoiceCommands
+import com.meta.wearable.dat.externalsampleapps.cameraaccess.stagecam.VoiceListener
 import com.meta.wearable.dat.externalsampleapps.cameraaccess.stream.AudioInputHandler
 import com.meta.wearable.dat.externalsampleapps.cameraaccess.stream.HevcDecoder
 import com.meta.wearable.dat.externalsampleapps.cameraaccess.stream.HevcParameterSetCollector
@@ -71,6 +77,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -97,6 +104,9 @@ class CameraViewModel(
     private const val PREF_DELAY_MIN_MS = "stage_delay_min_ms"
     private const val PREF_DELAY_MAX_MS = "stage_delay_max_ms"
     private const val PREF_BEEP_VOLUME = "stage_beep_volume"
+    private const val PREF_VOICE_COMMANDS = "stage_voice_commands"
+    // How often to check that the voice-command mic is still open, and reopen it if not.
+    private const val VOICE_CHECK_MS = 3_000L
     // Vibration patterns (wait, buzz, wait, buzz... in ms), strong enough to feel in a pocket.
     private val BUZZ_START = longArrayOf(0, 120)
     private val BUZZ_BEEP = longArrayOf(0, 400)
@@ -171,6 +181,22 @@ class CameraViewModel(
   // True while a stop is finalizing the clip, so a second stop can't run alongside it.
   private var stoppingRecording = false
 
+  // StageCam voice commands. The listener is fed from the glasses mic while it's monitored, and
+  // the RO's timer beep can be heard on the same feed before the clip starts writing.
+  private val voiceListener =
+      VoiceListener(
+          application,
+          AudioInputHandler.SAMPLE_RATE,
+          onCommand = ::onVoiceCommand,
+          onError = { message ->
+            _uiState.update { it.copy(voiceListening = false) }
+            wearablesViewModel.setRecentError(message)
+          },
+      )
+  @Volatile private var monitorBeepTap: ((ByteArray, Int, Int) -> Unit)? = null
+  // Where the RO's timer beep began on the mic's sample count, when heard on the monitor feed.
+  @Volatile private var pendingLiveBeepSample: Long? = null
+
   private var sessionStateJob: Job? = null
   private var sessionErrorJob: Job? = null
   private var videoJob: Job? = null
@@ -185,6 +211,7 @@ class CameraViewModel(
           stageDelayMinMs = stagePrefs.getLong(PREF_DELAY_MIN_MS, 1_000L),
           stageDelayMaxMs = stagePrefs.getLong(PREF_DELAY_MAX_MS, 4_000L),
           stageBeepVolume = stagePrefs.getFloat(PREF_BEEP_VOLUME, 1f),
+          stageVoiceCommands = stagePrefs.getBoolean(PREF_VOICE_COMMANDS, false),
           stages = StageLog.loadToday(stagePrefs),
       )
     }
@@ -204,6 +231,41 @@ class CameraViewModel(
           .collect { available -> if (available && !_uiState.value.hasSession) connect() }
     }
     videoRecorder.setAudioInputHandler(audioInputHandler)
+
+    // StageCam voice commands: keep the glasses mic open and listened to while they're on and the
+    // glasses are live, and reopen it if something (a phone call, say) takes it away.
+    viewModelScope.launch {
+      _uiState
+          .map { it.stageVoiceCommands && it.isStreaming && it.includeAudioInStream }
+          .distinctUntilChanged()
+          .collectLatest { want ->
+            if (!want || !hasMicPermission()) {
+              stopVoiceListening()
+              return@collectLatest
+            }
+            while (true) {
+              if (!audioInputHandler.isMonitoring) {
+                voiceListener.stop()
+                audioInputHandler.monitorCallback = { data, offset, size ->
+                  voiceListener.feed(data, offset, size)
+                  monitorBeepTap?.invoke(data, offset, size)
+                }
+                val open =
+                    try {
+                      videoRecorder.startMonitoring()
+                    } catch (e: CancellationException) {
+                      throw e
+                    } catch (e: Exception) {
+                      Log.e(TAG, "Couldn't open the glasses mic for voice commands", e)
+                      false
+                    }
+                if (open) voiceListener.start()
+                _uiState.update { it.copy(voiceListening = open) }
+              }
+              delay(VOICE_CHECK_MS)
+            }
+          }
+    }
 
     // Drain recording frames off the preview thread.
     viewModelScope.launch(recorderDispatcher) {
@@ -720,6 +782,7 @@ class CameraViewModel(
       stageJob = null
       stageTimer.stop()
       videoRecorder.pcmListener = null
+      monitorBeepTap = null
       _uiState.update { it.copy(stagePhase = StagePhase.IDLE, stageBeepAtMs = null) }
       buzz(BUZZ_STOP)
       viewModelScope.launch { stopVideoRecording() }
@@ -737,16 +800,35 @@ class CameraViewModel(
     pendingLiveBeepS = null
     // RO's timer: listen to the glasses mic from its first sample, and start the clock when the
     // timer's beep is heard. Set before recording starts so an early beep isn't missed.
-    val listener =
-        if (!external) null
-        else
-            LiveBeepDetector(AudioInputHandler.SAMPLE_RATE) { start, heardAt ->
-              pendingLiveBeepS = start / AudioInputHandler.SAMPLE_RATE.toDouble()
-              onTimerBeepHeard((heardAt - start) * 1000 / AudioInputHandler.SAMPLE_RATE)
-            }
-    videoRecorder.pcmListener = listener?.let { d -> { data, offset, size -> d.feedPcm16(data, offset, size) } }
+    pendingLiveBeepSample = null
     _uiState.update {
       it.copy(stagePhase = StagePhase.STANDBY, stageBeepAtMs = null, openStageName = null)
+    }
+    if (external && audioInputHandler.isMonitoring) {
+      // Voice commands have the mic open already: listen from now, so a beep that comes before the
+      // clip's first frame is still heard and placed in the clip.
+      var tapStart: Long? = null
+      val detector =
+          LiveBeepDetector(AudioInputHandler.SAMPLE_RATE) { start, heardAt ->
+            pendingLiveBeepSample = (tapStart ?: 0L) + start
+            onTimerBeepHeard((heardAt - start) * 1000 / AudioInputHandler.SAMPLE_RATE)
+          }
+      videoRecorder.pcmListener = null
+      monitorBeepTap = { data, offset, size ->
+        if (tapStart == null) tapStart = audioInputHandler.bufferStartSample
+        detector.feedPcm16(data, offset, size)
+      }
+    } else if (external) {
+      monitorBeepTap = null
+      val detector =
+          LiveBeepDetector(AudioInputHandler.SAMPLE_RATE) { start, heardAt ->
+            pendingLiveBeepS = start / AudioInputHandler.SAMPLE_RATE.toDouble()
+            onTimerBeepHeard((heardAt - start) * 1000 / AudioInputHandler.SAMPLE_RATE)
+          }
+      videoRecorder.pcmListener = { data, offset, size -> detector.feedPcm16(data, offset, size) }
+    } else {
+      videoRecorder.pcmListener = null
+      monitorBeepTap = null
     }
     // If the stage is cancelled while the mic permission prompt is up, don't start recording once
     // the prompt is answered.
@@ -917,6 +999,56 @@ class CameraViewModel(
     viewModelScope.launch { stageTimer.beep(callRoute = false, volume = _uiState.value.stageBeepVolume) }
   }
 
+  /**
+   * Turns voice commands on or off: "StageCam start" / "StageCam stop", the shooter's "Ready" (app
+   * beep) and the RO's "Are you ready?" (RO's timer). Asks for the mic first.
+   */
+  fun setStageVoiceCommands(on: Boolean, requestRecordAudioPermission: suspend () -> Boolean) {
+    viewModelScope.launch {
+      if (on && !requestRecordAudioPermission()) {
+        wearablesViewModel.setRecentError("Voice commands need the microphone permission")
+        return@launch
+      }
+      stagePrefs.edit().putBoolean(PREF_VOICE_COMMANDS, on).apply()
+      _uiState.update { it.copy(stageVoiceCommands = on) }
+    }
+  }
+
+  private fun hasMicPermission(): Boolean =
+      getApplication<Application>().checkSelfPermission(Manifest.permission.RECORD_AUDIO) ==
+          PackageManager.PERMISSION_GRANTED
+
+  private suspend fun stopVoiceListening() {
+    voiceListener.stop()
+    _uiState.update { it.copy(voiceListening = false) }
+    try {
+      videoRecorder.stopMonitoring()
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      Log.e(TAG, "Couldn't close the voice-command mic", e)
+    }
+  }
+
+  /** A voice command was heard (main thread). Start and stop work like the buttons. */
+  private fun onVoiceCommand(command: VoiceCommand) {
+    val state = _uiState.value
+    if (!state.stageVoiceCommands) return
+    val action =
+        VoiceCommands.action(
+            command,
+            roTimer = state.stageExternalBeep,
+            stageActive = state.stageActive,
+            recording = state.isRecording,
+        )
+    Log.d(TAG, "Voice command $command -> $action")
+    when (action) {
+      VoiceAction.START_STAGE -> if (state.isStreaming) toggleStage { hasMicPermission() }
+      VoiceAction.STOP_STAGE -> toggleStage { hasMicPermission() }
+      VoiceAction.NONE -> Unit
+    }
+  }
+
   /** Turns the spoken "Shooter ready / Standby" on or off. The random delay and beep always play. */
   fun toggleStageVoicePrompt() {
     if (_uiState.value.stagePhase != StagePhase.IDLE) return
@@ -992,8 +1124,19 @@ class CameraViewModel(
     pendingBeepOffset = null
     val external = pendingExternalBeep
     pendingExternalBeep = false
-    val heardLive = pendingLiveBeepS
+    var heardLive = pendingLiveBeepS
     pendingLiveBeepS = null
+    // A beep heard on the voice-command feed: place it in the clip. It can come before the clip's
+    // sound starts, and then it is the only start the stage has.
+    var roBeepBeforeClip: Double? = null
+    val beepSample = pendingLiveBeepSample
+    pendingLiveBeepSample = null
+    monitorBeepTap = null
+    val clipStart = videoRecorder.clipAudioStartSample
+    if (beepSample != null && clipStart != null) {
+      val at = (beepSample - clipStart) / AudioInputHandler.SAMPLE_RATE.toDouble()
+      if (at >= 0) heardLive = at else roBeepBeforeClip = at
+    }
     pendingRecordingName = null
     pendingIsStage = false
     stageJob?.cancel()
@@ -1033,7 +1176,9 @@ class CameraViewModel(
         if (wasStage && saved != null) deleteTempRecording(result.uri)
         // Time the stage from the clip's sound, only if the beep actually played (or the RO's
         // timer was to give it).
-        if (wasStage && saved != null && timeIt) analyzeStage(name, saved, beepOffset, heardLive)
+        if (wasStage && saved != null && timeIt) {
+          analyzeStage(name, saved, beepOffset ?: roBeepBeforeClip, heardLive)
+        }
       }
       RecordingResult.NoRecording ->
           wearablesViewModel.setRecentError(
@@ -1171,6 +1316,7 @@ class CameraViewModel(
     clearStreamResources()
     session?.stop()
     cleanupSession()
+    voiceListener.stop()
     audioInputHandler.cleanup()
     videoRecorder.close()
     recorderChannel.close()
