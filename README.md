@@ -20,7 +20,7 @@ Access Toolkit (DAT) 1.1.0. Forked from Meta's `CameraAccess` sample.
   phrases. With **Start beep: RO timer**, the RO's "Are you ready?" starts the stage. With **App**, say "Ready".
   "StageCam start" works with either, and "StageCam stop" stops the stage (or cancels it before the app's beep).
   Recognition is Vosk's small English model (`stagecam/VoiceListener.kt`, phrase list in `VoiceCommands.kt`),
-  which adds about 50 MB to the APK. The mic stays open while voice commands are on and the glasses are live.
+  which adds about 50 MB to the APK (the APK only carries 64-bit ARM native code to make up for it). The mic stays open while voice commands are on and the glasses are live.
 
 ## One-time setup
 

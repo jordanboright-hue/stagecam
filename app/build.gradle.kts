@@ -43,6 +43,10 @@ android {
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
+    // Phones only: every current Android phone is 64-bit ARM. Leaving out the emulator and 32-bit
+    // copies of the native libraries (Meta's SDK, Vosk speech) keeps the APK about 60 MB smaller.
+    ndk { abiFilters += listOf("arm64-v8a") }
+
     // Meta Wearables Device Access Toolkit Setup
     // Meta's guide: dev builds use "0" for both values (Developer Mode skips attestation).
     // Release-channel or published builds need the real app ID and client token from
