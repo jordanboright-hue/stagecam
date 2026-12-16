@@ -19,6 +19,7 @@ import android.net.Uri
 import android.os.SystemClock
 import android.util.Log
 import androidx.core.content.FileProvider
+import com.meta.wearable.dat.externalsampleapps.cameraaccess.stagecam.ToneMixer
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -127,6 +128,17 @@ class VideoRecorder(
    */
   @Volatile var pcmListener: ((ByteArray, Int, Int) -> Unit)? = null
 
+  // StageCam: adds the app's start beep to the clip's sound (see BeepTone.kt).
+  private val toneMixer = ToneMixer(AudioInputHandler.SAMPLE_RATE)
+
+  /**
+   * StageCam: mixes [tone] (16-bit mono at [AudioInputHandler.SAMPLE_RATE]) into the recording's
+   * sound, starting [leadS] seconds after the sound recorded so far. Returns where it lands in
+   * seconds from the start of the clip's sound, or null when the clip has no sound to add it to.
+   */
+  fun mixIntoAudio(tone: ShortArray, leadS: Double): Double? =
+      if (_isRecording.value && _audioActive.value) toneMixer.schedule(tone, leadS) else null
+
   fun setIncludeAudio(include: Boolean) {
     includeAudio = include
   }
@@ -232,7 +244,9 @@ class VideoRecorder(
     if (!started) return false
 
     if (audioReady) {
+      toneMixer.reset()
       audioInputHandler?.pcmDataCallback = { data, offset, size ->
+        toneMixer.process(data, offset, size)
         videoCaptureHandler.writeAudioPcm(data, offset, size)
         pcmListener?.invoke(data, offset, size)
       }

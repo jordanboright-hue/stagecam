@@ -47,6 +47,7 @@ import com.meta.wearable.dat.core.types.DeviceSessionError
 import com.meta.wearable.dat.core.types.Permission
 import com.meta.wearable.dat.core.types.PermissionStatus
 import com.meta.wearable.dat.externalsampleapps.cameraaccess.R
+import com.meta.wearable.dat.externalsampleapps.cameraaccess.stagecam.BeepTone
 import com.meta.wearable.dat.externalsampleapps.cameraaccess.stagecam.GallerySaver
 import com.meta.wearable.dat.externalsampleapps.cameraaccess.stagecam.LiveBeepDetector
 import com.meta.wearable.dat.externalsampleapps.cameraaccess.stagecam.SplitsVideoMaker
@@ -782,6 +783,8 @@ class CameraViewModel(
         return@launch
       }
       val writeStart = SystemClock.elapsedRealtime()
+      // Where the beep was mixed into the clip's sound, in seconds; null if the clip has no sound.
+      var beepInClip: Double? = null
       val beepAt =
           stageTimer.runStartSequence(
               callRoute = videoRecorder.audioActive.value,
@@ -790,6 +793,13 @@ class CameraViewModel(
               maxDelayMs = _uiState.value.stageDelayMaxMs,
               volume = _uiState.value.stageBeepVolume,
               onBeep = {
+                // The glasses can cancel their own speaker out of the mic, so put the beep into
+                // the clip directly, where it reaches the glasses.
+                beepInClip =
+                    videoRecorder.mixIntoAudio(
+                        BeepTone.make(AudioInputHandler.SAMPLE_RATE, BeepTone.CLIP_LEVEL),
+                        BEEP_ROUTE_DELAY_S,
+                    )
                 buzz(BUZZ_BEEP)
                 _uiState.update {
                   if (it.stagePhase == StagePhase.STANDBY) {
@@ -802,7 +812,8 @@ class CameraViewModel(
               },
           )
       // The mic starts with the clip; add a little for the beep to reach the glasses over Bluetooth.
-      pendingBeepOffset = (beepAt - writeStart) / 1000.0 + BEEP_ROUTE_DELAY_S
+      // With the beep mixed in, its place in the clip is exact.
+      pendingBeepOffset = beepInClip ?: ((beepAt - writeStart) / 1000.0 + BEEP_ROUTE_DELAY_S)
       if (_uiState.value.isRecording) {
         _uiState.update { it.copy(stagePhase = StagePhase.RUNNING) }
       }
