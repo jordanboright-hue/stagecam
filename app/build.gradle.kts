@@ -33,8 +33,13 @@ android {
     applicationId = "com.stagecam.app"
     minSdk = 31
     targetSdk = 36
-    versionCode = 1
-    versionName = "1.0"
+    // Release number: CI passes -PstageCamBuild=<N> (main's first-parent commit count, so
+    // every merge to main adds 1) and -PstageCamSuffix ("-dev" on branches). The APK and
+    // the app's versionName are both "v0.<NN>", e.g. N=6 -> 0.06 / StageCam-v0.06.apk.
+    val stageCamBuild = (project.findProperty("stageCamBuild") as String?)?.toIntOrNull() ?: 1
+    val stageCamSuffix = (project.findProperty("stageCamSuffix") as String?) ?: "-local"
+    versionCode = stageCamBuild
+    versionName = "0.%02d".format(stageCamBuild) + stageCamSuffix
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 

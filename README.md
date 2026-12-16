@@ -46,8 +46,15 @@ Access Toolkit (DAT) 1.1.0. Forked from Meta's `CameraAccess` sample.
 
 ## Getting the APK
 
-Every push builds the app on GitHub (Actions tab) and publishes `StageCam.apk` as a pre-release named
-`apk-<branch>`. Open it on your phone to install. Builds share one debug key, so each new APK installs over the last.
+Every push builds the app on GitHub (Actions tab). Versions are `v0.NN`, where NN goes up by one
+with every merge to main (the app's version name matches, so Settings > Apps shows it too).
+
+- **Main:** published as release `v0.NN` with `StageCam-v0.NN.apk`. The newest is always at
+  [Releases > Latest](https://github.com/jordanboright-hue/stagecam/releases/latest).
+- **Branches:** published as pre-release `apk-<branch>` with `StageCam-v0.NN-dev.apk`, where NN is the
+  number main will reach when that branch merges.
+
+Open the APK on your phone to install. Builds share one debug key, so each new APK installs over the last.
 
 ## Ideas for next versions
 

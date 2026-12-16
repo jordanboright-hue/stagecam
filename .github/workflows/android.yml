@@ -13,6 +13,26 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Work out version (v0.NN)
+        run: |
+          # NN = number of first-parent commits on main, so each merge to main adds 1.
+          # Branch builds get the number main will reach when they merge, plus "-dev".
+          if [ "$GITHUB_REF_NAME" = "main" ]; then
+            N=$(git rev-list --count --first-parent HEAD)
+            SUFFIX=""
+          else
+            git fetch --no-tags origin main
+            N=$(( $(git rev-list --count --first-parent "$(git merge-base HEAD origin/main)") + 1 ))
+            SUFFIX="-dev"
+          fi
+          VERSION=$(printf "0.%02d" "$N")
+          echo "BUILD_NUMBER=$N" >> "$GITHUB_ENV"
+          echo "SUFFIX=$SUFFIX" >> "$GITHUB_ENV"
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          echo "APK=StageCam-v$VERSION$SUFFIX.apk" >> "$GITHUB_ENV"
+          echo "Building StageCam v$VERSION$SUFFIX (versionCode $N)"
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -21,19 +41,32 @@ jobs:
       - name: Unit tests
         run: ./gradlew --no-daemon testDebugUnitTest
       - name: Build APK
-        run: ./gradlew --no-daemon assembleDebug
+        run: ./gradlew --no-daemon assembleDebug -PstageCamBuild="$BUILD_NUMBER" -PstageCamSuffix="$SUFFIX"
       - name: Rename APK
-        run: cp app/build/outputs/apk/debug/app-debug.apk StageCam.apk
+        run: cp app/build/outputs/apk/debug/app-debug.apk "$APK"
       - uses: actions/upload-artifact@v4
         with:
           name: StageCam-apk
-          path: StageCam.apk
-      - name: Publish as a downloadable release
+          path: ${{ env.APK }}
+      - name: Publish main build as release v0.NN
+        if: github.ref_name == 'main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="v$VERSION"
+          # The old unversioned apk-main pre-release is replaced by these v0.NN releases.
+          gh release delete apk-main --yes --cleanup-tag 2>/dev/null || true
+          gh release delete "$TAG" --yes --cleanup-tag 2>/dev/null || true
+          gh release create "$TAG" "$APK" --target "$GITHUB_SHA" --latest \
+            --title "StageCam v$VERSION" \
+            --notes "Android app built from $GITHUB_SHA. Download $APK on your phone and open it to install."
+      - name: Publish branch build as a pre-release
+        if: github.ref_name != 'main'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           TAG="apk-${GITHUB_REF_NAME//\//-}"
           gh release delete "$TAG" --yes --cleanup-tag 2>/dev/null || true
-          gh release create "$TAG" StageCam.apk --target "$GITHUB_SHA" --prerelease \
-            --title "StageCam APK ($GITHUB_REF_NAME)" \
-            --notes "Android app built from $GITHUB_SHA. Download StageCam.apk on your phone and open it to install."
+          gh release create "$TAG" "$APK" --target "$GITHUB_SHA" --prerelease \
+            --title "StageCam v$VERSION$SUFFIX ($GITHUB_REF_NAME)" \
+            --notes "Test build from branch $GITHUB_REF_NAME ($GITHUB_SHA). Download $APK on your phone and open it to install."
