@@ -110,6 +110,41 @@ class LiveBeepDetectorTest {
     assertEquals(0.6, at!!, 0.02)
   }
 
+  /** The app's own beep heard back on the mic: only our pitch, and only once it has been played. */
+  private fun listenForOurs(x: FloatArray, playedAt: Double): Double? {
+    var at: Long? = null
+    val d = LiveBeepDetector(sr, expectHz = BeepTone.HZ) { start, _ -> at = start }
+    d.listenFrom = Long.MAX_VALUE
+    val played = (playedAt * sr).toInt()
+    d.feed(x, 0, played)
+    d.listenFrom = played - sr / 5L
+    d.listenUntil = played + sr.toLong()
+    d.feed(x, played)
+    return at?.let { it / sr.toDouble() }
+  }
+
+  @Test
+  fun hearsOurOwnBeepOnlyAfterItIsPlayed() {
+    val x = silence(6.0)
+    x.beep(1.0, 2000.0) // the next bay uses the same timer pitch, well before ours
+    x.beep(3.1, 2000.0) // ours, 0.1 s after the app played it
+    assertEquals(3.1, listenForOurs(x, playedAt = 3.0)!!, 0.02)
+  }
+
+  @Test
+  fun anotherPitchIsNotOurBeep() {
+    val x = silence(6.0)
+    x.beep(3.1, 3200.0)
+    assertNull(listenForOurs(x, playedAt = 3.0))
+  }
+
+  @Test
+  fun aToneLongAfterOurBeepIsNotIt() {
+    val x = silence(6.0)
+    x.beep(4.5, 2000.0)
+    assertNull(listenForOurs(x, playedAt = 3.0))
+  }
+
   @Test
   fun aBlipIsNotABeep() {
     val x = silence(3.0)

@@ -124,7 +124,8 @@ class VideoRecorder(
 
   /**
    * StageCam: also hands the glasses mic's PCM (16-bit mono at [AudioInputHandler.SAMPLE_RATE]) to
-   * this listener while recording, on the mic thread. Used to hear the RO's timer beep live.
+   * this listener while recording, on the mic thread, before [mixIntoAudio] adds anything to it.
+   * Used to hear the RO's timer beep live, and the app's own beep coming back from the glasses.
    */
   @Volatile var pcmListener: ((ByteArray, Int, Int) -> Unit)? = null
 
@@ -246,9 +247,10 @@ class VideoRecorder(
     if (audioReady) {
       toneMixer.reset()
       audioInputHandler?.pcmDataCallback = { data, offset, size ->
+        // The listener hears the mic as it is, before any tone is mixed in.
+        pcmListener?.invoke(data, offset, size)
         toneMixer.process(data, offset, size)
         videoCaptureHandler.writeAudioPcm(data, offset, size)
-        pcmListener?.invoke(data, offset, size)
       }
     }
     _audioActive.value = audioReady

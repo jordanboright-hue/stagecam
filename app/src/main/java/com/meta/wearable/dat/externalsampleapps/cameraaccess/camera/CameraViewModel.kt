@@ -169,6 +169,10 @@ class CameraViewModel(
   private var pendingExternalBeep = false
   // Seconds into the clip's sound where the RO's timer beep was heard live (null until it is).
   @Volatile private var pendingLiveBeepS: Double? = null
+  // The app's beep was mixed into the clip's sound at pendingBeepOffset.
+  private var pendingBeepMixed = false
+  // Seconds into the clip's sound where the mic heard the app's own beep (null if it never did).
+  @Volatile private var pendingRealBeepS: Double? = null
   // True while a stop is finalizing the clip, so a second stop can't run alongside it.
   private var stoppingRecording = false
 
@@ -736,16 +740,25 @@ class CameraViewModel(
     val external = _uiState.value.stageExternalBeep
     pendingExternalBeep = external
     pendingLiveBeepS = null
+    pendingBeepMixed = false
+    pendingRealBeepS = null
     // RO's timer: listen to the glasses mic from its first sample, and start the clock when the
     // timer's beep is heard. Set before recording starts so an early beep isn't missed.
+    // App beep: listen for our own beep coming back through the glasses mic. Where the mic hears
+    // it is where the stage really started; it stays deaf until the beep is played.
     val listener =
-        if (!external) null
-        else
-            LiveBeepDetector(AudioInputHandler.SAMPLE_RATE) { start, heardAt ->
-              pendingLiveBeepS = start / AudioInputHandler.SAMPLE_RATE.toDouble()
-              onTimerBeepHeard((heardAt - start) * 1000 / AudioInputHandler.SAMPLE_RATE)
-            }
-    videoRecorder.pcmListener = listener?.let { d -> { data, offset, size -> d.feedPcm16(data, offset, size) } }
+        if (external) {
+          LiveBeepDetector(AudioInputHandler.SAMPLE_RATE) { start, heardAt ->
+            pendingLiveBeepS = start / AudioInputHandler.SAMPLE_RATE.toDouble()
+            onTimerBeepHeard((heardAt - start) * 1000 / AudioInputHandler.SAMPLE_RATE)
+          }
+        } else {
+          LiveBeepDetector(AudioInputHandler.SAMPLE_RATE, expectHz = BeepTone.HZ) { start, _ ->
+                pendingRealBeepS = start / AudioInputHandler.SAMPLE_RATE.toDouble()
+              }
+              .also { it.listenFrom = Long.MAX_VALUE }
+        }
+    videoRecorder.pcmListener = { data, offset, size -> listener.feedPcm16(data, offset, size) }
     _uiState.update {
       it.copy(stagePhase = StagePhase.STANDBY, stageBeepAtMs = null, openStageName = null)
     }
@@ -800,6 +813,12 @@ class CameraViewModel(
                         BeepTone.make(AudioInputHandler.SAMPLE_RATE, BeepTone.CLIP_LEVEL),
                         BEEP_ROUTE_DELAY_S,
                     )
+                // The real beep can only reach the mic around now: from a little before the
+                // mixed copy to a second after it.
+                beepInClip?.let { at ->
+                  listener.listenFrom = ((at - 0.2) * AudioInputHandler.SAMPLE_RATE).toLong()
+                  listener.listenUntil = ((at + 1.0) * AudioInputHandler.SAMPLE_RATE).toLong()
+                }
                 buzz(BUZZ_BEEP)
                 _uiState.update {
                   if (it.stagePhase == StagePhase.STANDBY) {
@@ -813,6 +832,7 @@ class CameraViewModel(
           )
       // The mic starts with the clip; add a little for the beep to reach the glasses over Bluetooth.
       // With the beep mixed in, its place in the clip is exact.
+      pendingBeepMixed = beepInClip != null
       pendingBeepOffset = beepInClip ?: ((beepAt - writeStart) / 1000.0 + BEEP_ROUTE_DELAY_S)
       if (_uiState.value.isRecording) {
         _uiState.update { it.copy(stagePhase = StagePhase.RUNNING) }
@@ -848,6 +868,8 @@ class CameraViewModel(
       clip: android.net.Uri,
       beepOffset: Double?,
       heardLive: Double? = null,
+      beepMixed: Boolean = false,
+      realBeepLag: Double? = null,
   ) {
     // Newest first, and open its times straight away.
     _uiState.update {
@@ -858,7 +880,7 @@ class CameraViewModel(
     }
     viewModelScope.launch {
       val app = getApplication<Application>()
-      val result = StageAnalyzer.analyze(app, clip, beepOffset, heardLive)
+      val result = StageAnalyzer.analyze(app, clip, beepOffset, heardLive, beepMixed, realBeepLag)
       if (result != null) StageAnalyzer.saveSummary(app, name, result)
       updateStage(name) { it.copy(result = result, analyzing = false) }
     }
@@ -1005,6 +1027,12 @@ class CameraViewModel(
     pendingExternalBeep = false
     val heardLive = pendingLiveBeepS
     pendingLiveBeepS = null
+    val beepMixed = pendingBeepMixed
+    pendingBeepMixed = false
+    // How long after the mixed copy the mic heard the real beep; null if it never did.
+    val realBeepLag =
+        if (beepMixed && beepOffset != null) pendingRealBeepS?.let { it - beepOffset } else null
+    pendingRealBeepS = null
     pendingRecordingName = null
     pendingIsStage = false
     stageJob?.cancel()
@@ -1044,7 +1072,9 @@ class CameraViewModel(
         if (wasStage && saved != null) deleteTempRecording(result.uri)
         // Time the stage from the clip's sound, only if the beep actually played (or the RO's
         // timer was to give it).
-        if (wasStage && saved != null && timeIt) analyzeStage(name, saved, beepOffset, heardLive)
+        if (wasStage && saved != null && timeIt) {
+          analyzeStage(name, saved, beepOffset, heardLive, beepMixed, realBeepLag)
+        }
       }
       RecordingResult.NoRecording ->
           wearablesViewModel.setRecentError(

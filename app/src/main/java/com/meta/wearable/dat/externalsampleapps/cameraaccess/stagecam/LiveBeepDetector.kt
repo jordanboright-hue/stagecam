@@ -18,6 +18,8 @@ import kotlin.math.sqrt
 
 class LiveBeepDetector(
     private val sr: Int,
+    /** If set, only a tone within [ShotDetector.HINT_HZ_TOLERANCE] of this pitch is the beep. */
+    private val expectHz: Double? = null,
     /**
      * Called once, on the feeding thread, with the sample the beep began at and the sample it was
      * recognised at (both counted from the first sample fed). The gap is about 120 ms.
@@ -40,6 +42,15 @@ class LiveBeepDetector(
   @Volatile
   var heard = false
     private set
+
+  /**
+   * Only a tone that starts between these samples (counted from the first one fed) is the beep.
+   * Listening for the app's own beep sets them once it has played; until then [listenFrom] is
+   * Long.MAX_VALUE, so the detector follows the background level but can't fire. Can be set from
+   * any thread.
+   */
+  @Volatile var listenFrom = 0L
+  @Volatile var listenUntil = Long.MAX_VALUE
 
   /** 16-bit little-endian mono PCM, as the glasses mic delivers it. */
   fun feedPcm16(data: ByteArray, offset: Int, size: Int) {
@@ -94,11 +105,12 @@ class LiveBeepDetector(
     }
     if (run == 0) runStart = fed - fr
     run++
-    if (run >= MIN_FRAMES) {
+    if (run >= MIN_FRAMES && runStart >= listenFrom && runStart <= listenUntil) {
       // Pitch check on the newest samples, oldest first.
       val w = FloatArray(WINDOW) { ring[(ringPos + it) % WINDOW] }
       val hz = ShotDetector.peakHz(w, sr, WINDOW / 2)
-      if (hz > 1000 && ShotDetector.peakinessAt(w, sr, 64) > 0.4) {
+      val ours = expectHz == null || abs(hz - expectHz) <= ShotDetector.HINT_HZ_TOLERANCE
+      if (hz > 1000 && ours && ShotDetector.peakinessAt(w, sr, 64) > 0.4) {
         heard = true
         onBeep(runStart, fed)
       }

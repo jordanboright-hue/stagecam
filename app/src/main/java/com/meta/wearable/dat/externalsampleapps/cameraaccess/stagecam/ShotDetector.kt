@@ -86,15 +86,35 @@ object ShotDetector {
    * @param beepHint where the app thinks it played the beep, seconds from the start of the sound
    *   (null if unknown)
    * @param sensitivity 1..10, like Shot Timer's Video tab: higher keeps quieter bangs
+   * @param beepMixedIn the app mixed its own copy of the beep into the sound at [beepHint]
+   * @param realBeepLag with [beepMixedIn]: how long after that copy the mic heard the real beep, in
+   *   seconds (negative if before it; null if the mic never heard it)
    */
-  fun analyze(x: FloatArray, sr: Int, beepHint: Double?, sensitivity: Int = 5): StageResult {
+  fun analyze(
+      x: FloatArray,
+      sr: Int,
+      beepHint: Double?,
+      sensitivity: Int = 5,
+      beepMixedIn: Boolean = false,
+      realBeepLag: Double? = null,
+  ): StageResult {
     val beep = findBeep(x, sr, beepHint)
-    val beepStart = beep?.first ?: beepHint
-    if (beepStart == null) return StageResult(null, false, emptyList())
-    // Look for shots just after the beep ends (or ~0.45 s after the app's beep, its full length).
-    val from = (beep?.second ?: (beepStart + 0.45)) + 0.05
+    val found = beep?.first ?: beepHint
+    if (found == null) return StageResult(null, false, emptyList())
+    if (!beepMixedIn) {
+      // Look for shots just after the beep ends (or ~0.45 s after the app's beep, its full length).
+      val from = (beep?.second ?: (found + 0.45)) + 0.05
+      return StageResult(found, beep != null, findShots(x, sr, from, sensitivity).map { it - found })
+    }
+    // The app mixed its own copy of the beep into the clip at beepHint, so a beep is always found
+    // there. But that spot is an estimate of when the sound reached the glasses. The beep the
+    // shooter went on is the one the mic heard, realBeepLag after the copy (the two usually
+    // overlap and are found as one tone starting at whichever came first). Time from that one.
+    // If the mic never heard it, the copy is all there is, and the result says so.
+    val beepStart = found + max(realBeepLag ?: 0.0, 0.0)
+    val from = max(beep?.second ?: 0.0, beepStart + 0.45) + 0.05
     val shots = findShots(x, sr, from, sensitivity).map { it - beepStart }
-    return StageResult(beepStart, beep != null, shots)
+    return StageResult(beepStart, realBeepLag != null, shots)
   }
 
   /**
