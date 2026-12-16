@@ -1,7 +1,8 @@
 // StageTimer - USPSA-style start signal played through the glasses' speakers
 //
 // Sequence: "Shooter ready" -> pause -> "Standby" -> random delay -> beep.
-// With the voice prompt turned off it is just: random delay -> beep.
+// With the voice prompt turned off it is just: random delay -> beep. The delay range and the beep's
+// volume are the user's settings.
 // Audio follows Android's current output route. With the glasses connected over Bluetooth and the
 // glasses mic recording (call-style HFP route), we use voice-communication attributes so the
 // prompts go to the glasses instead of the phone speaker.
@@ -82,6 +83,7 @@ class StageTimer(context: Context) {
       voicePrompt: Boolean = true,
       minDelayMs: Long = 1_000L,
       maxDelayMs: Long = 4_000L,
+      volume: Float = 1f,
       onBeep: () -> Unit = {},
   ): Long {
     if (voicePrompt) {
@@ -89,10 +91,10 @@ class StageTimer(context: Context) {
       delay(1_500L)
       speak("Standby", callRoute)
     }
-    delay(Random.nextLong(minDelayMs, maxDelayMs + 1))
+    delay(Random.nextLong(minDelayMs, maxOf(minDelayMs, maxDelayMs) + 1))
     val beepAt = SystemClock.elapsedRealtime()
     onBeep()
-    beep(callRoute)
+    beep(callRoute, volume)
     return beepAt
   }
 
@@ -112,11 +114,13 @@ class StageTimer(context: Context) {
     pending.remove(id)
   }
 
-  suspend fun beep(callRoute: Boolean) =
+  /** Plays the start beep. [volume] is 0..1 of full scale. */
+  suspend fun beep(callRoute: Boolean, volume: Float = 1f) =
       withContext(Dispatchers.Default) {
         val samples = SAMPLE_RATE * BEEP_MS / 1000
         val pcm = ShortArray(samples)
         val fade = SAMPLE_RATE / 100 // 10 ms fade in/out to avoid clicks
+        val level = 0.9 * volume.coerceIn(0f, 1f)
         for (i in 0 until samples) {
           val env =
               when {
@@ -124,7 +128,7 @@ class StageTimer(context: Context) {
                 i > samples - fade -> (samples - i) / fade.toDouble()
                 else -> 1.0
               }
-          pcm[i] = (sin(2 * PI * BEEP_HZ * i / SAMPLE_RATE) * env * Short.MAX_VALUE * 0.9).toInt().toShort()
+          pcm[i] = (sin(2 * PI * BEEP_HZ * i / SAMPLE_RATE) * env * Short.MAX_VALUE * level).toInt().toShort()
         }
         val track =
             AudioTrack.Builder()
