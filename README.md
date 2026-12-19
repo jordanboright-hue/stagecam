@@ -16,6 +16,11 @@ Access Toolkit (DAT) 1.1.0. Forked from Meta's `CameraAccess` sample.
   beep near when the app played it, so the voice prompts and other bays' timers aren't mistaken for it. If the
   glasses' echo cancelling removes the beep from the recording, times are taken from the app's beep instead and
   the result says so. Shots from other bays are ignored because they're much quieter than yours.
+- **Voice commands** (switch on the main screen): StageCam listens to the glasses mic, offline, for a few
+  phrases. With **Start beep: RO timer**, the RO's "Are you ready?" starts the stage. With **App**, say "Ready".
+  "Start" (or "StageCam start") works with either, and "Stop" (or "StageCam stop") stops the stage (or cancels it before the app's beep).
+  Recognition is Vosk's small English model (`stagecam/VoiceListener.kt`, phrase list in `VoiceCommands.kt`),
+  which adds about 50 MB to the APK (the APK only carries 64-bit ARM native code to make up for it). The mic stays open while voice commands are on and the glasses are live.
 
 ## One-time setup
 
@@ -37,6 +42,8 @@ Access Toolkit (DAT) 1.1.0. Forked from Meta's `CameraAccess` sample.
 - Stage-mode audio follows Android's audio route. While the glasses mic is recording, prompts use the
   voice-call route so they play in the glasses. If you hear them on the phone instead, turn the mic
   toggle off and test again. `StageTimer.kt` holds the audio settings.
+- Voice commands are untested on the glasses: how well the mic picks up the RO standing behind you, and
+  whether a squadmate's "Are you ready?" starts a recording when you're near the RO (say "Stop").
 - The beep is 2 kHz so it survives Bluetooth's narrowband call audio. Gunfire will clip the glasses mic,
   so the video sound is only good for timing, not quality.
 - Code changes made on top of the sample:

@@ -86,19 +86,44 @@ object ShotDetector {
    * @param beepHint where the app thinks it played the beep, seconds from the start of the sound
    *   (null if unknown)
    * @param sensitivity 1..10, like Shot Timer's Video tab: higher keeps quieter bangs
+   * @param beepMixedIn the app mixed its own copy of the beep into the sound at [beepHint]
+   * @param realBeepLag with [beepMixedIn]: how long after that copy the mic heard the real beep, in
+   *   seconds (negative if before it; null if the mic never heard it)
    */
-  fun analyze(x: FloatArray, sr: Int, beepHint: Double?, sensitivity: Int = 5): StageResult {
-    val beep = findBeep(x, sr, beepHint)
-    val beepStart = beep?.first ?: beepHint
-    if (beepStart == null) return StageResult(null, false, emptyList())
-    // Look for shots just after the beep ends (or ~0.45 s after the app's beep, its full length).
-    val from = (beep?.second ?: (beepStart + 0.45)) + 0.05
+  fun analyze(
+      x: FloatArray,
+      sr: Int,
+      beepHint: Double?,
+      sensitivity: Int = 5,
+      beepMixedIn: Boolean = false,
+      realBeepLag: Double? = null,
+  ): StageResult {
+    // A hint before the clip's sound starts: the RO's timer beeped before the clip did (heard live
+    // with voice commands on). The beep isn't in the clip, so time from the hint itself.
+    val beep = if (beepHint != null && beepHint < 0) null else findBeep(x, sr, beepHint)
+    val found = beep?.first ?: beepHint
+    if (found == null) return StageResult(null, false, emptyList())
+    if (!beepMixedIn) {
+      // Look for shots just after the beep ends (or ~0.45 s after the app's beep, its full length).
+      val from = (beep?.second ?: (found + 0.45)) + 0.05
+      val shots = findShots(x, sr, from, sensitivity).map { it - found }
+      // A beep before the clip was heard live, as it happened, so its time is as good as one found.
+      return StageResult(found, beep != null || found < 0, shots)
+    }
+    // The app mixed its own copy of the beep into the clip at beepHint, so a beep is always found
+    // there. But that spot is an estimate of when the sound reached the glasses. The beep the
+    // shooter went on is the one the mic heard, realBeepLag after the copy (the two usually
+    // overlap and are found as one tone starting at whichever came first). Time from that one.
+    // If the mic never heard it, the copy is all there is, and the result says so.
+    val beepStart = found + max(realBeepLag ?: 0.0, 0.0)
+    val from = max(beep?.second ?: 0.0, beepStart + 0.45) + 0.05
     val shots = findShots(x, sr, from, sensitivity).map { it - beepStart }
-    return StageResult(beepStart, beep != null, shots)
+    return StageResult(beepStart, realBeepLag != null, shots)
   }
 
   /**
-   * The start beep: a steady, loud, pure tone of 120 ms or more. Returns (start, end) in seconds.
+   * The start beep: a steady, pure tone above the background ([isBeep]). Returns (start, end) in
+   * seconds.
    * With [hint], only tones from 2 s before to 1.5 s after it count, they must be within
    * [HINT_HZ_TOLERANCE] of our 2 kHz, and the closest one is taken. The window reaches further back
    * than forward because the hint runs late: the mic takes a moment to start after the clip does.
@@ -112,7 +137,7 @@ object ShotDetector {
   fun findBeep(x: FloatArray, sr: Int, hint: Double? = null, beepHz: Double = BEEP_HZ): Pair<Double, Double>? {
     val fr = (sr * 0.01).roundToInt()
     val n = x.size / fr
-    if (n < 12) return null
+    if (n < MIN_TONE_FRAMES) return null
     val rms = FloatArray(n)
     val pk = FloatArray(n)
     for (f in 0 until n) {
@@ -128,7 +153,7 @@ object ShotDetector {
     }
     val sorted = rms.sortedArray()
     val noise = sorted[(n * 0.5).toInt()].takeIf { it > 0f } ?: 1e-4f
-    fun tone(f: Int) = rms[f] > max(noise * 5, 0.01f) && pk[f] / rms[f] < 3
+    fun tone(f: Int) = isToneFrame(rms[f], pk[f], noise)
     val lo = if (hint == null) 0 else max(0, ((hint - HINT_BEFORE_S) * 100).toInt())
     val hi = if (hint == null) n else min(n, ((hint + HINT_AFTER_S) * 100).toInt())
     var best: Pair<Double, Double>? = null
@@ -150,11 +175,9 @@ object ShotDetector {
         e++
         if (tone(e)) miss = 0
       }
-      if (e - f + 1 >= 12) {
+      if (e - f + 1 >= MIN_TONE_FRAMES) {
         val mid = (f + e) / 2 * fr
-        val hz = peakHz(x, sr, mid)
-        // Timer beeps are a high, pure tone. Voices are lower and richer.
-        if (hz > 1000 && peakinessAt(x, sr, mid) > 0.4) {
+        if (isBeep(x, sr, mid, e - f + 1)) {
           val span = f * fr / sr.toDouble() to (e + 1) * fr / sr.toDouble()
           if (hint == null) {
             var level = 0f
@@ -163,7 +186,7 @@ object ShotDetector {
             f = e + 1
             continue
           }
-          val err = abs(hz - beepHz)
+          val err = abs(peakHz(x, sr, mid) - beepHz)
           // Another bay's timer has its own pitch. Without this, it would be taken for ours
           // whenever the glasses' echo cancelling removed our beep.
           if (err <= HINT_HZ_TOLERANCE && err < bestErr) {
@@ -274,6 +297,33 @@ object ShotDetector {
     val rel = 0.85 - 0.05 * (sensitivity.coerceIn(1, 10) - 1)
     return fading.filter { it.e >= top * rel }.map { it.t }
   }
+
+  /**
+   * A 10 ms frame that could be part of a beep: louder than the background and steady (its peak is
+   * under 3x its RMS, as for a sine; a bang's is far higher).
+   *
+   * The floor is low because the glasses' mic is quiet and gated: between sounds it sends digital
+   * silence, and an RO's timer a metre behind came through at an RMS of only 0.005-0.02.
+   */
+  fun isToneFrame(rms: Float, peak: Float, noise: Float): Boolean =
+      rms > max(noise * 5, MIN_TONE_RMS) && peak / rms < 3
+
+  /**
+   * Whether a run of [frames] tone frames around sample [i] is a timer beep: a high, pure pitch
+   * (voices are lower and richer). The glasses' noise suppression cuts a steady tone down within
+   * about 100 ms, so a beep can be as short as [MIN_TONE_FRAMES]; a short one has to be very pure.
+   */
+  fun isBeep(x: FloatArray, sr: Int, i: Int, frames: Int): Boolean =
+      peakHz(x, sr, i) > 1000 &&
+          peakinessAt(x, sr, i) > (if (frames >= LONG_TONE_FRAMES) 0.4 else SHORT_TONE_PURITY)
+
+  /** Shortest beep, in 10 ms frames. */
+  const val MIN_TONE_FRAMES = 6
+
+  /** A beep this long (in frames) only needs to be fairly pure; shorter ones must be very pure. */
+  const val LONG_TONE_FRAMES = 12
+  private const val SHORT_TONE_PURITY = 0.7
+  private const val MIN_TONE_RMS = 0.002f
 
   private const val HINT_BEFORE_S = 2.0
   private const val HINT_AFTER_S = 1.5

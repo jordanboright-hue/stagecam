@@ -201,6 +201,9 @@ fun CameraScreen(
           onStagePlus = { cameraViewModel.changeStageNumber(1) },
           onToggleVoicePrompt = cameraViewModel::toggleStageVoicePrompt,
           onSetExternalBeep = cameraViewModel::setStageExternalBeep,
+          onSetVoiceCommands = {
+            cameraViewModel.setStageVoiceCommands(it, onRequestRecordAudioPermission)
+          },
           onSetDelay = cameraViewModel::setStageDelay,
           onSetBeepVolume = cameraViewModel::setStageBeepVolume,
           onTestBeep = cameraViewModel::testStageBeep,
@@ -546,6 +549,7 @@ private fun BottomBar(
     onStagePlus: () -> Unit,
     onToggleVoicePrompt: () -> Unit,
     onSetExternalBeep: (Boolean) -> Unit,
+    onSetVoiceCommands: (Boolean) -> Unit,
     onSetDelay: (Long, Long, Boolean) -> Unit,
     onSetBeepVolume: (Float, Boolean) -> Unit,
     onTestBeep: () -> Unit,
@@ -601,6 +605,7 @@ private fun BottomBar(
           onStagePlus = onStagePlus,
           onToggleVoicePrompt = onToggleVoicePrompt,
           onSetExternalBeep = onSetExternalBeep,
+          onSetVoiceCommands = onSetVoiceCommands,
           onSetDelay = onSetDelay,
           onSetBeepVolume = onSetBeepVolume,
           onTestBeep = onTestBeep,

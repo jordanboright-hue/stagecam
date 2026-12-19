@@ -12,6 +12,9 @@ uiJunit4 = "1.11.2"
 exifInterface = "1.4.2"
 junit = "4.13.2"
 media3 = "1.11.1"
+vosk = "0.3.75"
+voskModelEn = "0.3.45"
+jna = "5.18.1"
 
 [libraries]
 androidx-activity-compose = { group = "androidx.activity", name = "activity-compose", version.ref = "activityCompose" }
@@ -31,6 +34,10 @@ androidx-exifinterface = { group = "androidx.exifinterface", name = "exifinterfa
 androidx-media3-transformer = { group = "androidx.media3", name = "media3-transformer", version.ref = "media3" }
 androidx-media3-effect = { group = "androidx.media3", name = "media3-effect", version.ref = "media3" }
 androidx-media3-common = { group = "androidx.media3", name = "media3-common", version.ref = "media3" }
+vosk-android = { group = "com.alphacephei", name = "vosk-android", version.ref = "vosk" }
+# The last release of this artifact that carries the model itself (later ones are empty).
+vosk-model-en = { group = "com.alphacephei", name = "vosk-model-en", version.ref = "voskModelEn" }
+jna = { group = "net.java.dev.jna", name = "jna", version.ref = "jna" }
 junit = { group = "junit", name = "junit", version.ref = "junit" }
 
 [plugins]

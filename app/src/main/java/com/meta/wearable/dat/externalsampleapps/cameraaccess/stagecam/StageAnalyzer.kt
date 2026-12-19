@@ -29,13 +29,16 @@ object StageAnalyzer {
   /**
    * Times the stage in [clip]. [beepHint] is where the app played its beep, in seconds of sound;
    * with the RO's timer there is none, and [heardLive] is where the beep was heard as it recorded
-   * (null if it wasn't). [heardLive] only decides how much of the clip is read.
+   * (null if it wasn't). [heardLive] only decides how much of the clip is read. [beepMixedIn] and
+   * [realBeepLag] are as in [ShotDetector.analyze].
    */
   suspend fun analyze(
       context: Context,
       clip: Uri,
       beepHint: Double?,
       heardLive: Double? = null,
+      beepMixedIn: Boolean = false,
+      realBeepLag: Double? = null,
   ): StageResult? =
       withContext(Dispatchers.Default) {
         val sound =
@@ -50,7 +53,13 @@ object StageAnalyzer {
               Log.w(TAG, "Not enough memory to read the clip's sound", e)
               null
             } ?: return@withContext null
-        ShotDetector.analyze(sound.samples, sound.sampleRate, beepHint)
+        ShotDetector.analyze(
+            sound.samples,
+            sound.sampleRate,
+            beepHint,
+            beepMixedIn = beepMixedIn,
+            realBeepLag = realBeepLag,
+        )
       }
 
   /** Decodes the clip's sound, stopping after [maxSeconds] of it. */

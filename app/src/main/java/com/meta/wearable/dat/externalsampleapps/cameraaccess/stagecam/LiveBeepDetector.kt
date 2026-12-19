@@ -1,7 +1,7 @@
 // LiveBeepDetector - hears the RO's shot timer beep while the stage is recording
 //
 // Fed the glasses mic as it records. Uses the same idea of a beep as ShotDetector.findBeep: a
-// steady, loud, pure tone above 1 kHz lasting 120 ms or more. Fires once, with the sample where the
+// steady, pure tone above 1 kHz lasting 60 ms or more (ShotDetector.isToneFrame / isBeep). Fires once, with the sample where the
 // tone started, so the app can start its clock and buzz the moment the stage begins.
 //
 // The live clock is only for the screen. The stage's official times still come from the whole clip
@@ -18,6 +18,8 @@ import kotlin.math.sqrt
 
 class LiveBeepDetector(
     private val sr: Int,
+    /** If set, only a tone within [ShotDetector.HINT_HZ_TOLERANCE] of this pitch is the beep. */
+    private val expectHz: Double? = null,
     /**
      * Called once, on the feeding thread, with the sample the beep began at and the sample it was
      * recognised at (both counted from the first sample fed). The gap is about 120 ms.
@@ -41,12 +43,21 @@ class LiveBeepDetector(
   var heard = false
     private set
 
+  /**
+   * Only a tone that starts between these samples (counted from the first one fed) is the beep.
+   * Listening for the app's own beep sets them once it has played; until then [listenFrom] is
+   * Long.MAX_VALUE, so the detector follows the background level but can't fire. Can be set from
+   * any thread.
+   */
+  @Volatile var listenFrom = 0L
+  @Volatile var listenUntil = Long.MAX_VALUE
+
   /** 16-bit little-endian mono PCM, as the glasses mic delivers it. */
   fun feedPcm16(data: ByteArray, offset: Int, size: Int) {
     if (heard) return
     var i = offset
     val end = offset + size - 1
-    while (i < end) {
+    while (i < end && !heard) {
       val s = (data[i].toInt() and 0xFF) or (data[i + 1].toInt() shl 8)
       add(s.toShort() / 32768f)
       i += 2
@@ -73,6 +84,7 @@ class LiveBeepDetector(
   }
 
   private fun onFrame() {
+    if (heard) return
     var s2 = 0.0
     var pk = 0f
     for (v in frame) {
@@ -82,7 +94,7 @@ class LiveBeepDetector(
     }
     val rms = sqrt(s2 / fr).toFloat()
     if (noise < 0f) noise = max(rms, 1e-4f)
-    val tone = rms > max(noise * 5, 0.01f) && pk / rms < 3
+    val tone = ShotDetector.isToneFrame(rms, pk, noise)
     if (!tone) {
       run = 0
       // Background level, only from non-tone frames. It drops to a quieter frame quickly and
@@ -94,11 +106,15 @@ class LiveBeepDetector(
     }
     if (run == 0) runStart = fed - fr
     run++
-    if (run >= MIN_FRAMES) {
-      // Pitch check on the newest samples, oldest first.
+    if (run >= ShotDetector.MIN_TONE_FRAMES && runStart >= listenFrom && runStart <= listenUntil) {
+      // Pitch check on the newest samples, oldest first. peakHz looks 512 samples either side of
+      // the middle, peakinessAt from 64 before its index: both cover exactly this window.
       val w = FloatArray(WINDOW) { ring[(ringPos + it) % WINDOW] }
       val hz = ShotDetector.peakHz(w, sr, WINDOW / 2)
-      if (hz > 1000 && ShotDetector.peakinessAt(w, sr, 64) > 0.4) {
+      val ours = expectHz == null || abs(hz - expectHz) <= ShotDetector.HINT_HZ_TOLERANCE
+      val purity = ShotDetector.peakinessAt(w, sr, 64)
+      val needed = if (run >= ShotDetector.LONG_TONE_FRAMES) 0.4 else 0.7
+      if (hz > 1000 && ours && purity > needed) {
         heard = true
         onBeep(runStart, fed)
       }
@@ -107,6 +123,5 @@ class LiveBeepDetector(
 
   companion object {
     private const val WINDOW = 1024
-    private const val MIN_FRAMES = 12
   }
 }
