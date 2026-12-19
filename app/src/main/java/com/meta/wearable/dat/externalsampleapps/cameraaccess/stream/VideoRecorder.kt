@@ -19,6 +19,7 @@ import android.net.Uri
 import android.os.SystemClock
 import android.util.Log
 import androidx.core.content.FileProvider
+import com.meta.wearable.dat.externalsampleapps.cameraaccess.stagecam.ToneMixer
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -123,7 +124,8 @@ class VideoRecorder(
 
   /**
    * StageCam: also hands the glasses mic's PCM (16-bit mono at [AudioInputHandler.SAMPLE_RATE]) to
-   * this listener while recording, on the mic thread. Used to hear the RO's timer beep live.
+   * this listener while recording, on the mic thread, before [mixIntoAudio] adds anything to it.
+   * Used to hear the RO's timer beep live, and the app's own beep coming back from the glasses.
    */
   @Volatile var pcmListener: ((ByteArray, Int, Int) -> Unit)? = null
 
@@ -144,6 +146,17 @@ class VideoRecorder(
   suspend fun stopMonitoring() {
     glassesAudioMutex.withLock { withContext(Dispatchers.IO) { audioInputHandler?.stopMonitoring() } }
   }
+
+  // StageCam: adds the app's start beep to the clip's sound (see BeepTone.kt).
+  private val toneMixer = ToneMixer(AudioInputHandler.SAMPLE_RATE)
+
+  /**
+   * StageCam: mixes [tone] (16-bit mono at [AudioInputHandler.SAMPLE_RATE]) into the recording's
+   * sound, starting [leadS] seconds after the sound recorded so far. Returns where it lands in
+   * seconds from the start of the clip's sound, or null when the clip has no sound to add it to.
+   */
+  fun mixIntoAudio(tone: ShortArray, leadS: Double): Double? =
+      if (_isRecording.value && _audioActive.value) toneMixer.schedule(tone, leadS) else null
 
   fun setIncludeAudio(include: Boolean) {
     includeAudio = include
@@ -185,8 +198,10 @@ class VideoRecorder(
         val handler = audioInputHandler
         handler?.pcmDataCallback = { data, offset, size ->
           if (clipAudioStartSample == null) clipAudioStartSample = handler.bufferStartSample
-          videoCaptureHandler.writeAudioPcm(data, offset, size)
+          // The listener hears the mic as it is, before any tone is mixed in.
           pcmListener?.invoke(data, offset, size)
+          toneMixer.process(data, offset, size)
+          videoCaptureHandler.writeAudioPcm(data, offset, size)
         }
         val audioStarted = audioInputHandler?.startRecording() ?: false
         if (!audioStarted) {
@@ -259,6 +274,7 @@ class VideoRecorder(
         }
     if (!started) return false
 
+    if (audioReady) toneMixer.reset()
     _audioActive.value = audioReady
     // Mic capture and the elapsed timer start on the first keyframe (see writeCompressedFrame).
     return audioReady

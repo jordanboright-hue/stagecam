@@ -20,8 +20,6 @@ import android.util.Log
 import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
-import kotlin.math.PI
-import kotlin.math.sin
 import kotlin.random.Random
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -34,9 +32,6 @@ class StageTimer(context: Context) {
   companion object {
     private const val TAG = "StageCam:StageTimer"
     private const val SAMPLE_RATE = 16_000
-    // 2 kHz survives the narrowband Bluetooth call route the glasses mic uses.
-    private const val BEEP_HZ = 2_000.0
-    private const val BEEP_MS = 400
   }
 
   private val pending = ConcurrentHashMap<String, CompletableDeferred<Unit>>()
@@ -117,19 +112,8 @@ class StageTimer(context: Context) {
   /** Plays the start beep. [volume] is 0..1 of full scale. */
   suspend fun beep(callRoute: Boolean, volume: Float = 1f) =
       withContext(Dispatchers.Default) {
-        val samples = SAMPLE_RATE * BEEP_MS / 1000
-        val pcm = ShortArray(samples)
-        val fade = SAMPLE_RATE / 100 // 10 ms fade in/out to avoid clicks
-        val level = 0.9 * volume.coerceIn(0f, 1f)
-        for (i in 0 until samples) {
-          val env =
-              when {
-                i < fade -> i / fade.toDouble()
-                i > samples - fade -> (samples - i) / fade.toDouble()
-                else -> 1.0
-              }
-          pcm[i] = (sin(2 * PI * BEEP_HZ * i / SAMPLE_RATE) * env * Short.MAX_VALUE * level).toInt().toShort()
-        }
+        val pcm = BeepTone.make(SAMPLE_RATE, 0.9f * volume.coerceIn(0f, 1f))
+        val samples = pcm.size
         val track =
             AudioTrack.Builder()
                 .setAudioAttributes(attributes(callRoute))
@@ -146,7 +130,7 @@ class StageTimer(context: Context) {
         try {
           track.write(pcm, 0, samples)
           track.play()
-          delay(BEEP_MS + 100L)
+          delay(BeepTone.MS + 100L)
         } finally {
           track.release()
         }
