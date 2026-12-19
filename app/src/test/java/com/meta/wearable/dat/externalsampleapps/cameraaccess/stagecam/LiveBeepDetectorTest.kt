@@ -113,7 +113,7 @@ class LiveBeepDetectorTest {
   @Test
   fun aBlipIsNotABeep() {
     val x = silence(3.0)
-    x.beep(1.0, 2800.0, len = 0.06)
+    x.beep(1.0, 2800.0, len = 0.04) // a beep is 60 ms or more
     assertNull(listen(x))
   }
 }
