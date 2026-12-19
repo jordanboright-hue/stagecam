@@ -1,7 +1,9 @@
 package com.meta.wearable.dat.externalsampleapps.cameraaccess.stagecam
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class VoiceCommandsTest {
@@ -36,12 +38,48 @@ class VoiceCommandsTest {
   }
 
   @Test
-  fun grammarListsEveryPhrase() {
+  fun grammarListsEveryPhraseThenTheDecoys() {
     assertEquals(
         "[\"are you ready\",\"ready\",\"make ready\",\"standby\",\"stand by\"," +
-            "\"stage cam start\",\"stage cam stop\",\"start\",\"stop\",\"[unk]\"]",
+            "\"stage cam start\",\"stage cam stop\",\"start\",\"stop\"," +
+            VoiceCommands.DECOYS.joinToString(",") { "\"$it\"" } +
+            ",\"[unk]\"]",
         VoiceCommands.GRAMMAR_JSON,
     )
+  }
+
+  @Test
+  fun wordsThatSoundLikeACommandHaveADecoy() {
+    // Without these on the list, the recognizer answered "stop" for "top", "shop" and "stopped",
+    // "start" for "star" and "dot", and "ready" for "red" and "steady".
+    for (word in listOf("top", "shop", "stopped", "star", "started", "dot", "red", "steady")) {
+      assertTrue(word, word in VoiceCommands.DECOYS)
+    }
+  }
+
+  @Test
+  fun aDecoyIsNeverACommandWord() {
+    val commandWords = VoiceCommands.PHRASES.flatMap { it.split(" ") }.toSet()
+    VoiceCommands.DECOYS.forEach { word -> assertFalse(word, word in commandWords) }
+  }
+
+  @Test
+  fun talkAroundACommandWordIsNotACommand() {
+    // As the recognizer hears ordinary talk once it has the decoys to answer with.
+    assertNull(VoiceCommands.parse("do not stop on the that target"))
+    assertNull(VoiceCommands.parse("i am not ready yet"))
+    assertNull(VoiceCommands.parse("stop it"))
+    assertNull(VoiceCommands.parse("top"))
+    assertNull(VoiceCommands.parse("that was a good start"))
+  }
+
+  @Test
+  fun aCommandSaidAgainStillCounts() {
+    assertEquals(VoiceCommand.STOP, VoiceCommands.parse("stop stop stop"))
+    assertEquals(VoiceCommand.START, VoiceCommands.parse("start start"))
+    assertEquals(VoiceCommand.READY, VoiceCommands.parse("ready ready"))
+    assertNull(VoiceCommands.parse("stop start"))
+    assertNull(VoiceCommands.parse("start ready stop"))
   }
 
   private fun act(cmd: VoiceCommand, ro: Boolean, active: Boolean = false, rec: Boolean = false) =

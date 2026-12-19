@@ -41,8 +41,23 @@ object VoiceCommands {
           "[unk]",
       )
 
-  /** [PHRASES] as the JSON list the recognizer takes. */
-  val GRAMMAR_JSON: String = PHRASES.joinToString(",", "[", "]") { "\"$it\"" }
+  /**
+   * Words the recognizer may also answer with, none of them a command. It can only answer with
+   * words it was given, so with the phrases alone it hears the nearest one in ordinary talk: "top",
+   * "shop" and "stopped" came out as "stop", "star" and "dot" as "start", "red" and "steady" as
+   * "ready", and "I am not ready yet" as "are you ready". Given the sound-alikes and the common
+   * words said around them, it answers with those instead, and [parse] ignores them.
+   */
+  val DECOYS: List<String> =
+      ("top stopped stuff shop step stock star started starts dot spot steady red already not yet " +
+              "get it on the that a to go good shot shoot one two no yes okay nice reload clear " +
+              "down range target finished unload show hammer holster i am is was we he do don't " +
+              "can will over there here right left up move moving more last first time run")
+          .split(" ")
+
+  /** [PHRASES] and [DECOYS] as the JSON list the recognizer takes ("[unk]" stays last). */
+  val GRAMMAR_JSON: String =
+      (PHRASES.filter { it != "[unk]" } + DECOYS + "[unk]").joinToString(",", "[", "]") { "\"$it\"" }
 
   /** The command in one finished utterance, or null. */
   fun parse(text: String): VoiceCommand? {
@@ -53,14 +68,18 @@ object VoiceCommands {
       "are you ready" in t -> VoiceCommand.RO_READY
       // Only "Ready" said on its own. "Shooter ready" from the app's own prompt, or anything the
       // recognizer couldn't make out before it ("[unk] ready"), doesn't count.
-      t == "ready" -> VoiceCommand.READY
+      // Said again in one breath ("Stop! Stop!") still counts.
+      only(t, "ready") -> VoiceCommand.READY
       // Plain "Start" / "Stop", also only on their own, so "stop" in the middle of talking (or
       // "[unk] stop") doesn't end a stage.
-      t == "start" -> VoiceCommand.START
-      t == "stop" -> VoiceCommand.STOP
+      only(t, "start") -> VoiceCommand.START
+      only(t, "stop") -> VoiceCommand.STOP
       else -> null
     }
   }
+
+  /** [text] is [word] and nothing else, once or said again. */
+  private fun only(text: String, word: String) = text.split(" ").all { it == word }
 
   /**
    * What [command] does now. [roTimer]: the RO's timer gives the beep. [stageActive]: a stage is in
