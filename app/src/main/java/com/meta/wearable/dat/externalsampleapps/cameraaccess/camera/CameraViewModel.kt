@@ -1000,8 +1000,8 @@ class CameraViewModel(
   }
 
   /**
-   * Turns voice commands on or off: "StageCam start" / "StageCam stop", the shooter's "Ready" (app
-   * beep) and the RO's "Are you ready?" (RO's timer). Asks for the mic first.
+   * Turns voice commands on or off: "Start" / "Stop" (or "StageCam start/stop"), the shooter's
+   * "Ready" (app beep) and the RO's "Are you ready?" (RO's timer). Asks for the mic first.
    */
   fun setStageVoiceCommands(on: Boolean, requestRecordAudioPermission: suspend () -> Boolean) {
     viewModelScope.launch {

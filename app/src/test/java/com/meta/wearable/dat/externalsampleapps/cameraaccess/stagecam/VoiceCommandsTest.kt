@@ -13,6 +13,15 @@ class VoiceCommandsTest {
     assertEquals(VoiceCommand.READY, VoiceCommands.parse("  Ready "))
     assertEquals(VoiceCommand.START, VoiceCommands.parse("stage cam start"))
     assertEquals(VoiceCommand.STOP, VoiceCommands.parse("[unk] stage cam stop"))
+    assertEquals(VoiceCommand.START, VoiceCommands.parse("start"))
+    assertEquals(VoiceCommand.STOP, VoiceCommands.parse(" Stop"))
+  }
+
+  @Test
+  fun plainStartAndStopOnlyCountOnTheirOwn() {
+    assertNull(VoiceCommands.parse("[unk] stop"))
+    assertNull(VoiceCommands.parse("stop [unk]"))
+    assertNull(VoiceCommands.parse("[unk] start"))
   }
 
   @Test
@@ -30,7 +39,7 @@ class VoiceCommandsTest {
   fun grammarListsEveryPhrase() {
     assertEquals(
         "[\"are you ready\",\"ready\",\"make ready\",\"standby\",\"stand by\"," +
-            "\"stage cam start\",\"stage cam stop\",\"[unk]\"]",
+            "\"stage cam start\",\"stage cam stop\",\"start\",\"stop\",\"[unk]\"]",
         VoiceCommands.GRAMMAR_JSON,
     )
   }

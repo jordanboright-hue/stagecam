@@ -92,7 +92,7 @@ data class CameraUiState(
     val stageDelayMinMs: Long = 1_000L,
     val stageDelayMaxMs: Long = 4_000L,
     val stageBeepVolume: Float = 1f,
-    // StageCam: listen for voice commands in the glasses mic ("StageCam start/stop", "Ready", the
+    // StageCam: listen for voice commands in the glasses mic ("Start"/"Stop", "StageCam start/stop", "Ready", the
     // RO's "Are you ready?"), and whether the mic is open and being listened to right now.
     val stageVoiceCommands: Boolean = false,
     val voiceListening: Boolean = false,

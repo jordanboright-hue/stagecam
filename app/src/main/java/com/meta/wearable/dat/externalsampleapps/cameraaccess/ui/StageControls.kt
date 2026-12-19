@@ -109,7 +109,7 @@ private fun stageLabel(number: Int): String = String.format(java.util.Locale.US,
  *     Start beep        [ App | RO timer ]
  *     Delay 1.0–4.0 s · Volume 100%   Adjust     (App only; Adjust opens the sliders)
  *     Voice commands                      [on]
- *     Say "Ready" or "StageCam start". "StageCam stop" stops.
+ *     Say "Ready" or "Start". "Stop" stops.
  *     [            START STAGE            ]
  *     Today's stages (4)       Camera tools
  *
@@ -246,7 +246,7 @@ private fun VoiceCommandsRow(ui: CameraUiState, editable: Boolean, onSet: (Boole
     if (ui.stageVoiceCommands) {
       val start =
           if (ui.stageExternalBeep) "Starts when the RO asks \"Are you ready?\""
-          else "Say \"Ready\" or \"StageCam start\""
+          else "Say \"Ready\" or \"Start\""
       val (text, color) =
           when {
             !ui.includeAudioInStream ->
@@ -254,7 +254,7 @@ private fun VoiceCommandsRow(ui: CameraUiState, editable: Boolean, onSet: (Boole
                     StageAmber
             !ui.isStreaming -> "Listens once the glasses are live." to Dim
             !ui.voiceListening -> "Opening the glasses mic…" to Dim
-            else -> "$start. \"StageCam stop\" stops." to Dim
+            else -> "$start. \"Stop\" stops." to Dim
           }
       Text(text, color = color, fontSize = 15.sp)
     }
@@ -525,7 +525,7 @@ fun StageLockOverlay(ui: CameraUiState, onStop: () -> Unit, modifier: Modifier =
     )
     Spacer(Modifier.height(12.dp))
     Text(
-        if (ui.voiceListening) "The screen is locked. Say \"StageCam stop\" or hold to stop."
+        if (ui.voiceListening) "The screen is locked. Say \"Stop\" or hold to stop."
         else "The screen is locked while the stage runs.",
         color = Dim,
         fontSize = 15.sp,

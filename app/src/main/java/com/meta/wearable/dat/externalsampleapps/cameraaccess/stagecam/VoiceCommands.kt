@@ -13,9 +13,9 @@ enum class VoiceCommand {
   RO_READY,
   /** The shooter's own "Ready": starts the stage when the app gives the beep. */
   READY,
-  /** "StageCam start", either beep. */
+  /** "Start" or "StageCam start", either beep. */
   START,
-  /** "StageCam stop": stops a stage (or cancels it before the app's beep). */
+  /** "Stop" or "StageCam stop": stops a stage (or cancels it before the app's beep). */
   STOP,
 }
 
@@ -36,6 +36,8 @@ object VoiceCommands {
           "stand by",
           "stage cam start",
           "stage cam stop",
+          "start",
+          "stop",
           "[unk]",
       )
 
@@ -52,6 +54,10 @@ object VoiceCommands {
       // Only "Ready" said on its own. "Shooter ready" from the app's own prompt, or anything the
       // recognizer couldn't make out before it ("[unk] ready"), doesn't count.
       t == "ready" -> VoiceCommand.READY
+      // Plain "Start" / "Stop", also only on their own, so "stop" in the middle of talking (or
+      // "[unk] stop") doesn't end a stage.
+      t == "start" -> VoiceCommand.START
+      t == "stop" -> VoiceCommand.STOP
       else -> null
     }
   }
