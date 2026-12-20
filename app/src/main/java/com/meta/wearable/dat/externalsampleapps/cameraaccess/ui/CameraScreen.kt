@@ -81,7 +81,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.meta.wearable.dat.camera.types.StreamState
 import com.meta.wearable.dat.core.types.Permission
 import com.meta.wearable.dat.core.types.PermissionStatus
 import com.meta.wearable.dat.core.types.RegistrationState
@@ -191,8 +190,8 @@ fun CameraScreen(
           onConnect = cameraViewModel::connect,
           onShowStages = { showStages = true },
           onToggleTools = { showTools = !showTools },
-          onStartPreview = cameraViewModel::connect,
-          onStopPreview = cameraViewModel::stopStreaming,
+          onStartPreview = { cameraViewModel.setLiveView(true) },
+          onStopPreview = { cameraViewModel.setLiveView(false) },
           onCapturePhoto = cameraViewModel::capturePhoto,
           onToggleRecording = { cameraViewModel.toggleRecording(onRequestRecordAudioPermission) },
           onToggleMic = cameraViewModel::toggleMic,
@@ -389,6 +388,11 @@ private fun StatusPlaceholder(
       subtitle = stringResource(R.string.placeholder_ready_subtitle)
       showWaitingRow = false
     }
+    ui.isStandby -> {
+      title = stringResource(R.string.placeholder_standby_title)
+      subtitle = stringResource(R.string.placeholder_standby_subtitle)
+      showWaitingRow = false
+    }
     else -> {
       title = stringResource(R.string.placeholder_session_started_title)
       subtitle = stringResource(R.string.placeholder_session_started_subtitle)
@@ -449,6 +453,10 @@ private fun TopBar(
     ui.isPaused -> {
       status = stringResource(R.string.paused_title)
       dotColor = AppColor.Yellow
+    }
+    ui.isStandby -> {
+      status = stringResource(R.string.status_standby)
+      dotColor = AppColor.Green
     }
     ui.hasSession -> {
       status = stringResource(R.string.status_connecting)
@@ -630,11 +638,13 @@ private fun CaptureRow(
   // previewActive mirrors iOS `previewIsActive`: live, recording, or tearing down. PAUSED is
   // excluded, so while paused the pill reverts to the (inert) start affordance instead of a live
   // stop button — the paused stream can't be torn down from here.
-  val previewActive = ui.isStreaming || ui.isRecording || ui.streamState == StreamState.STOPPING
+  // StageCam: the pill is the remembered Live view setting. Off, the glasses camera is off between
+  // stages to save battery.
+  val previewActive = ui.liveView
   // Starting the live view also starts a session if there isn't one yet.
-  val previewDisabled = if (previewActive) ui.isRecording || ui.isBusy else ui.isBusy
+  val previewDisabled = ui.isRecording || ui.isBusy || ui.stageActive
   val captureEnabled = ui.isStreaming
-  val micEnabled = ui.isStreaming && !ui.isRecording
+  val micEnabled = (ui.isStreaming || ui.isSessionActive) && !ui.isRecording
   val recordEnabled = ui.isStreaming || ui.isRecording
 
   Row(
