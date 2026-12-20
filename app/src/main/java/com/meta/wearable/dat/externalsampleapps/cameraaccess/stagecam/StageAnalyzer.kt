@@ -142,7 +142,12 @@ object StageAnalyzer {
   }
 
   /** Saves the summary as Documents/StageCam/<name>.txt. */
-  suspend fun saveSummary(context: Context, name: String, result: StageResult): Uri? =
+  suspend fun saveSummary(
+      context: Context,
+      name: String,
+      result: StageResult,
+      extra: String? = null,
+  ): Uri? =
       withContext(Dispatchers.IO) {
         val resolver = context.contentResolver
         val values =
@@ -158,7 +163,8 @@ object StageAnalyzer {
           val target =
               resolver.insert(MediaStore.Files.getContentUri("external"), values)
                   ?: return@withContext null
-          resolver.openOutputStream(target)?.use { it.write(result.summary(name).toByteArray()) }
+          val text = result.summary(name) + (extra?.let { "\n$it\n" } ?: "")
+          resolver.openOutputStream(target)?.use { it.write(text.toByteArray()) }
           target
         } catch (e: Exception) {
           Log.w(TAG, "Couldn't save the stage summary", e)

@@ -290,6 +290,9 @@ class VideoRecorder(
     }
   }
 
+  /** What the glasses sent for the last recording; read after [stopRecording]. */
+  fun lastVideoStats(): ClipVideoStats = videoCaptureHandler.videoStats()
+
   suspend fun stopRecording(): RecordingResult {
     if (!_isRecording.value) {
       return RecordingResult.NoRecording

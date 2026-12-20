@@ -551,7 +551,9 @@ class CameraViewModel(
     current
         .addCamera(
             StreamConfiguration(
-                videoQuality = VideoQuality.MEDIUM,
+                // The saved clip is this stream copied as is, so ask for the most pixels the SDK offers
+                // (720x1280). The SDK steps it down by itself when the link can't carry it.
+                videoQuality = VideoQuality.HIGH,
                 frameRate = FRAME_RATE,
                 // Compressed HEVC so frames feed both the on-screen decoder and the passthrough
                 // MP4 writer.
@@ -956,6 +958,7 @@ class CameraViewModel(
       heardLive: Double? = null,
       beepMixed: Boolean = false,
       realBeepLag: Double? = null,
+      videoInfo: String? = null,
   ) {
     // Newest first, and open its times straight away.
     _uiState.update {
@@ -967,7 +970,7 @@ class CameraViewModel(
     viewModelScope.launch {
       val app = getApplication<Application>()
       val result = StageAnalyzer.analyze(app, clip, beepOffset, heardLive, beepMixed, realBeepLag)
-      if (result != null) StageAnalyzer.saveSummary(app, name, result)
+      if (result != null) StageAnalyzer.saveSummary(app, name, result, videoInfo)
       updateStage(name) { it.copy(result = result, analyzing = false) }
     }
   }
@@ -1195,6 +1198,8 @@ class CameraViewModel(
           // meanwhile, which must be stoppable.
           stoppingRecording = false
         }
+    val videoStats = videoRecorder.lastVideoStats()
+    Log.i(TAG, "$name: ${videoStats.summary()}")
     when (result) {
       is RecordingResult.Completed -> {
         // Copy to the gallery before showing the preview, whose dismiss deletes the temp file.
@@ -1220,7 +1225,15 @@ class CameraViewModel(
         // Time the stage from the clip's sound, only if the beep actually played (or the RO's
         // timer was to give it).
         if (wasStage && saved != null && timeIt) {
-          analyzeStage(name, saved, beepOffset ?: roBeepBeforeClip, heardLive, beepMixed, realBeepLag)
+          analyzeStage(
+              name,
+              saved,
+              beepOffset ?: roBeepBeforeClip,
+              heardLive,
+              beepMixed,
+              realBeepLag,
+              videoStats.summary(),
+          )
         }
       }
       RecordingResult.NoRecording ->
