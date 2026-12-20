@@ -23,6 +23,7 @@
     <string name="camera_access_icon_description" description="Camera Access icon description">Camera Access icon</string>
     <string name="live_preview" description="Live preview content description">Live preview</string>
     <string name="waiting_for_active_device" description="Waiting for active device message">Waiting for an active device</string>
+    <string name="status_standby" description="Top bar status when connected with the camera off">Ready · camera off</string>
     <string name="status_connected" description="Top bar status when the glasses are live">Glasses connected</string>
     <string name="status_connecting" description="Top bar status while connecting">Connecting…</string>
     <string name="status_ready" description="Top bar status when glasses are available but not connected">Glasses ready</string>
@@ -34,6 +35,8 @@
     <string name="placeholder_put_on_glasses" description="Placeholder when no active device">Put on your glasses</string>
     <string name="placeholder_ready_title" description="Placeholder when ready to start a session">Ready</string>
     <string name="placeholder_ready_subtitle" description="Placeholder subtitle when ready">Tap Connect glasses to get started.</string>
+    <string name="placeholder_standby_title" description="Placeholder when connected with the camera off">Ready</string>
+    <string name="placeholder_standby_subtitle" description="Placeholder subtitle when connected with the camera off">The glasses camera is off to save battery. It turns on when a stage starts. Turn on Live view in Camera tools to see the feed.</string>
     <string name="placeholder_session_started_title" description="Placeholder when session is started">Almost ready</string>
     <string name="placeholder_session_started_subtitle" description="Placeholder subtitle when session is started">Starting the live view from your glasses.</string>
     <string name="paused_title" description="Badge shown over the frozen preview when the glasses pause the stream">Paused</string>

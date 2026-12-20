@@ -252,7 +252,7 @@ private fun VoiceCommandsRow(ui: CameraUiState, editable: Boolean, onSet: (Boole
             !ui.includeAudioInStream ->
                 "The glasses mic is off. Turn it on in Camera tools to use voice commands." to
                     StageAmber
-            !ui.isStreaming -> "Listens once the glasses are live." to Dim
+            !ui.isStreaming && !ui.isSessionActive -> "Listens once the glasses are connected." to Dim
             !ui.voiceListening -> "Opening the glasses mic…" to Dim
             else -> "$start. \"Stop\" stops." to Dim
           }
@@ -278,7 +278,8 @@ private fun PrimaryButton(
       label = "RECORDING VIDEO"
       color = Color.Gray
     }
-    ui.isStreaming -> {
+    ui.canStartStage -> {
+      // With live view off the camera is off until now; the stage turns it on.
       label = "START STAGE"
       color = StageGreen
       action = onStartStage
@@ -502,6 +503,7 @@ fun StageLockOverlay(ui: CameraUiState, onStop: () -> Unit, modifier: Modifier =
     Spacer(Modifier.height(8.dp))
     Text(
         when {
+          ui.stageCameraStarting -> "Turning on the glasses camera…"
           running -> "Recording"
           // The clock here is only a guide: the times come from the clip either way.
           external && !ui.includeAudioInStream ->

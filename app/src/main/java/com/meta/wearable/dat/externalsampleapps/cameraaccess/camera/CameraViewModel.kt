@@ -106,6 +106,9 @@ class CameraViewModel(
     private const val PREF_DELAY_MAX_MS = "stage_delay_max_ms"
     private const val PREF_BEEP_VOLUME = "stage_beep_volume"
     private const val PREF_VOICE_COMMANDS = "stage_voice_commands"
+    private const val PREF_LIVE_VIEW = "live_view"
+    // How long a stage waits for the glasses camera to come on before it gives up.
+    private const val STAGE_CAMERA_TIMEOUT_MS = 15_000L
     // How often to check that the voice-command mic is still open, and reopen it if not.
     private const val VOICE_CHECK_MS = 3_000L
     // Vibration patterns (wait, buzz, wait, buzz... in ms), strong enough to feel in a pocket.
@@ -171,6 +174,9 @@ class CameraViewModel(
   // Connect (or automatically when the glasses become available), cleared when the user ends the
   // session or stops the live view, or when connecting fails.
   private var wantLive = false
+  // True while the camera is on only for a stage (live view off), so it is turned off again when
+  // the stage's clip is closed.
+  private var streamForStage = false
   private var pendingRecordingName: String? = null
   private var pendingIsStage = false
   // Seconds from the clip's start to when the app played the beep (null until the beep plays).
@@ -217,6 +223,7 @@ class CameraViewModel(
           stageDelayMaxMs = stagePrefs.getLong(PREF_DELAY_MAX_MS, 4_000L),
           stageBeepVolume = stagePrefs.getFloat(PREF_BEEP_VOLUME, 1f),
           stageVoiceCommands = stagePrefs.getBoolean(PREF_VOICE_COMMANDS, false),
+          liveView = stagePrefs.getBoolean(PREF_LIVE_VIEW, false),
           stages = StageLog.loadToday(stagePrefs),
       )
     }
@@ -241,7 +248,13 @@ class CameraViewModel(
     // glasses are live, and reopen it if something (a phone call, say) takes it away.
     viewModelScope.launch {
       _uiState
-          .map { it.stageVoiceCommands && it.isStreaming && it.includeAudioInStream }
+          .map {
+            // The glasses mic is Bluetooth, apart from the camera, so voice commands work with
+            // the camera off too.
+            it.stageVoiceCommands &&
+                (it.isStreaming || it.isSessionActive) &&
+                it.includeAudioInStream
+          }
           .distinctUntilChanged()
           .collectLatest { want ->
             if (!want || !hasMicPermission()) {
@@ -335,17 +348,30 @@ class CameraViewModel(
   // MARK: - StageCam: one-tap connect
 
   /**
-   * Brings the glasses to a live view in one step: starts a session if there is none, and the live
-   * view follows as soon as the session is up (see [observeSession]).
+   * Connects the glasses in one step: starts a session if there is none. With live view on, the
+   * camera feed follows as soon as the session is up (see [observeSession]); with it off (the
+   * default) the camera stays off until a stage starts, to save battery.
    */
   fun connect() {
     val state = _uiState.value
     if (state.isBusy) return
-    wantLive = true
+    wantLive = state.liveView
     when {
       !state.hasSession -> startSession()
-      state.isSessionActive && stream == null -> startStreaming()
+      state.isSessionActive && state.liveView && stream == null -> startStreaming()
     }
+  }
+
+  /**
+   * Live view on: the glasses camera stays on and its feed shows on the phone. Off: the camera is
+   * off between stages and turns on only while one records. Remembered between launches.
+   */
+  fun setLiveView(on: Boolean) {
+    val state = _uiState.value
+    if (state.stageActive || state.isRecording || state.isBusy) return
+    stagePrefs.edit().putBoolean(PREF_LIVE_VIEW, on).apply()
+    _uiState.update { it.copy(liveView = on) }
+    if (on) connect() else stopStreaming()
   }
 
   private fun buzz(pattern: LongArray) {
@@ -505,7 +531,8 @@ class CameraViewModel(
         Wearables.checkPermissionStatus(Permission.CAMERA)
             .onSuccess { status ->
               if (status == PermissionStatus.Granted) {
-                beginStream()
+                // The stage that wanted the camera may have been cancelled during the check.
+                if (wantLive || streamForStage) beginStream()
               } else {
                 _uiState.update { it.copy(showCameraPermissionRedirectConfirm = true) }
               }
@@ -529,7 +556,12 @@ class CameraViewModel(
     viewModelScope.launch {
       val status = requestPermission(Permission.CAMERA)
       if (status == PermissionStatus.Granted) {
-        beginStream()
+        if (wantLive) {
+          beginStream()
+        } else {
+          // Asked for by a stage with live view off; that stage was cancelled for the prompt.
+          _uiState.update { it.copy(savedMessage = "Camera access allowed. Start the stage again.") }
+        }
       } else {
         wearablesViewModel.setRecentError(
             getApplication<Application>().getString(R.string.error_camera_permission_denied),
@@ -648,7 +680,8 @@ class CameraViewModel(
     // Lazily create the decoder once a Surface is available; it renders directly to it. Prime it
     // with the cached config in case the surface arrived after the config frame. Guarded so a
     // concurrent setSurface(null) can't leave a decoder bound to a released Surface.
-    synchronized(decoderLock) {
+    // With live view off the feed isn't shown, so the phone doesn't decode it.
+    if (_uiState.value.liveView) synchronized(decoderLock) {
       val surface = decoderSurface
       if (hevcDecoder == null && surface != null) {
         hevcDecoder =
@@ -788,13 +821,81 @@ class CameraViewModel(
       stageTimer.stop()
       videoRecorder.pcmListener = null
       monitorBeepTap = null
-      _uiState.update { it.copy(stagePhase = StagePhase.IDLE, stageBeepAtMs = null) }
+      _uiState.update {
+        it.copy(stagePhase = StagePhase.IDLE, stageBeepAtMs = null, stageCameraStarting = false)
+      }
       buzz(BUZZ_STOP)
-      viewModelScope.launch { stopVideoRecording() }
+      viewModelScope.launch {
+        // Cancelled before the camera came on: there is no clip, so just turn the camera off.
+        if (!_uiState.value.isRecording) releaseStageCamera()
+        stopVideoRecording()
+      }
       return
     }
-    if (!_uiState.value.isStreaming) return
+    when {
+      _uiState.value.isStreaming -> {
+        buzz(BUZZ_START)
+        beginStage(requestRecordAudioPermission)
+      }
+      _uiState.value.isStandby -> startStageWithCamera(requestRecordAudioPermission)
+    }
+  }
+
+  /**
+   * Live view off: the stage turns the glasses camera on, waits for it, then starts as usual. The
+   * screen locks straight away so the stage can be cancelled while the camera comes on.
+   */
+  private fun startStageWithCamera(requestRecordAudioPermission: suspend () -> Boolean) {
     buzz(BUZZ_START)
+    streamForStage = true
+    _uiState.update {
+      it.copy(
+          stagePhase = StagePhase.STANDBY,
+          stageBeepAtMs = null,
+          openStageName = null,
+          stageCameraStarting = true,
+      )
+    }
+    startStreaming()
+    stageJob = viewModelScope.launch {
+      val live =
+          withTimeoutOrNull(STAGE_CAMERA_TIMEOUT_MS) {
+            _uiState.first {
+              it.isStreaming ||
+                  it.stagePhase == StagePhase.IDLE ||
+                  it.showCameraPermissionRedirectConfirm ||
+                  // The start failed: nothing is attached or starting any more.
+                  (!it.hasStream && !it.isStartingStream)
+            }
+          }
+      _uiState.update { it.copy(stageCameraStarting = false) }
+      if (_uiState.value.stagePhase != StagePhase.STANDBY) return@launch
+      stageJob = null
+      if (live?.isStreaming == true) {
+        beginStage(requestRecordAudioPermission)
+      } else {
+        _uiState.update { it.copy(stagePhase = StagePhase.IDLE) }
+        buzz(BUZZ_STOP)
+        if (!_uiState.value.showCameraPermissionRedirectConfirm) {
+          wearablesViewModel.setRecentError(
+              "The glasses camera didn't turn on, so the stage was cancelled",
+          )
+        }
+        releaseStageCamera()
+      }
+    }
+  }
+
+  /** Turns the camera off again if it was turned on only for a stage. */
+  private fun releaseStageCamera() {
+    if (!streamForStage) return
+    streamForStage = false
+    // If the stream already ended on its own, its teardown is under way.
+    if (!_uiState.value.liveView && _uiState.value.hasStream) stopStreaming()
+  }
+
+  /** Starts recording and the start sequence; the camera is live. */
+  private fun beginStage(requestRecordAudioPermission: suspend () -> Boolean) {
     val stage = _uiState.value.stageNumber
     pendingRecordingName =
         String.format(java.util.Locale.US, "Stage%02d_%s", stage, GallerySaver.timestamp())
@@ -868,7 +969,7 @@ class CameraViewModel(
         // stopVideoRecording() cancels stageJob, which is this coroutine. Let go of it first, or
         // the stop would be cancelled part-way and leave the clip open and the glasses mic on.
         stageJob = null
-        if (videoRecorder.isRecording.value) stopVideoRecording()
+        if (videoRecorder.isRecording.value) stopVideoRecording() else releaseStageCamera()
         return@launch
       }
       if (external) {
@@ -1080,7 +1181,7 @@ class CameraViewModel(
         )
     Log.d(TAG, "Voice command $command -> $action")
     when (action) {
-      VoiceAction.START_STAGE -> if (state.isStreaming) toggleStage { hasMicPermission() }
+      VoiceAction.START_STAGE -> if (state.canStartStage) toggleStage { hasMicPermission() }
       VoiceAction.STOP_STAGE -> toggleStage { hasMicPermission() }
       VoiceAction.NONE -> Unit
     }
@@ -1195,6 +1296,8 @@ class CameraViewModel(
           // meanwhile, which must be stoppable.
           stoppingRecording = false
         }
+    // Live view off: the camera was on only for this stage.
+    releaseStageCamera()
     when (result) {
       is RecordingResult.Completed -> {
         // Copy to the gallery before showing the preview, whose dismiss deletes the temp file.
@@ -1235,9 +1338,12 @@ class CameraViewModel(
   }
 
   fun toggleMic() {
-    if (!_uiState.value.isStreaming || _uiState.value.isRecording) return
-    val enabled = !_uiState.value.includeAudioInStream
+    val state = _uiState.value
+    if (!(state.isStreaming || state.isSessionActive) || state.isRecording) return
+    val enabled = !state.includeAudioInStream
     _uiState.update { it.copy(includeAudioInStream = enabled) }
+    // With the camera off there is nothing to warm the mic up for yet; the stage does it.
+    if (enabled && !state.isStreaming) return
     viewModelScope.launch {
       try {
         if (enabled) videoRecorder.prewarmGlassesAudio()

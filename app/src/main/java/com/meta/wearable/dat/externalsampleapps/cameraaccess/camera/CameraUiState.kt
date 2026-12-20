@@ -96,6 +96,11 @@ data class CameraUiState(
     // RO's "Are you ready?"), and whether the mic is open and being listened to right now.
     val stageVoiceCommands: Boolean = false,
     val voiceListening: Boolean = false,
+    // StageCam: keep the glasses camera on and show its feed between stages. Off by default to
+    // save battery: the glasses stay connected and the camera turns on only while a stage records.
+    val liveView: Boolean = false,
+    // StageCam: a stage was started with the camera off and is waiting for it to come on.
+    val stageCameraStarting: Boolean = false,
     // StageCam: short confirmation after a capture is saved to the gallery.
     val savedMessage: String? = null,
     // StageCam: today's timed stages, newest first, and the one whose times are open.
@@ -128,6 +133,17 @@ data class CameraUiState(
 
   val isStreaming: Boolean
     get() = streamState == StreamState.STREAMING
+
+  /**
+   * Connected with the camera off (live view off): ready to start a stage, which turns the camera
+   * on.
+   */
+  val isStandby: Boolean
+    get() = isSessionActive && !hasStream && !isBusy
+
+  /** A stage can be started now: the camera is live, or it can be turned on for the stage. */
+  val canStartStage: Boolean
+    get() = isStreaming || isStandby
 
   /**
    * The stream is paused by the device (single cap-touch tap); the last frame stays frozen on
