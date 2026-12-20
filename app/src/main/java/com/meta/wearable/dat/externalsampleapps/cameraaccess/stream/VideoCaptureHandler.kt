@@ -80,6 +80,13 @@ class VideoCaptureHandler {
   // Pending samples buffered before muxer starts.
   @GuardedBy("muxerLock") private val pendingSamples = mutableListOf<PendingSample>()
 
+  // What the glasses sent for this clip (resolution, fps, bitrate), counted from the first written
+  // frame.
+  @GuardedBy("muxerLock") private var stats = ClipVideoStats()
+
+  /** Stats of the current (or just stopped) recording. */
+  fun videoStats(): ClipVideoStats = synchronized(muxerLock) { stats }
+
   fun prepare(outputPath: String, includeAudio: Boolean) {
     synchronized(muxerLock) {
       this.includeAudio = includeAudio
@@ -92,6 +99,7 @@ class VideoCaptureHandler {
       videoStarted = false
       framesBeforeStart = 0
       lastWrittenPtsUs = -1L
+      stats = ClipVideoStats()
       videoWidth = 0
       videoHeight = 0
       audioInputTimeUs = 0L
@@ -196,6 +204,7 @@ class VideoCaptureHandler {
         adjustedPts = lastWrittenPtsUs + FRAME_DURATION_US
       }
       lastWrittenPtsUs = adjustedPts
+      stats.add(data.size, presentationTimeUs, width, height)
       // Flag the very first written sample as a sync sample so MediaMuxer produces a valid track
       // even when recording opened via the no-keyframe fallback; later frames use their real flag.
       val isKeyFrame = justStartedVideo || isHevcKeyFrame(data)
@@ -355,6 +364,7 @@ class VideoCaptureHandler {
       videoStarted = false
       framesBeforeStart = 0
       lastWrittenPtsUs = -1L
+      stats = ClipVideoStats()
       videoWidth = 0
       videoHeight = 0
       audioInputTimeUs = 0L

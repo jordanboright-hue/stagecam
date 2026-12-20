@@ -190,7 +190,7 @@ fun StagePanel(
           Text("No voice or beep from the app. It listens for the RO's timer.", color = Dim, fontSize = 15.sp)
         } else {
           Text(
-              "The glasses mic is off. Turn it on in Camera tools so the timer's beep can be heard.",
+              "The glasses mic isn't working, so the timer's beep can't be heard. Check the mic permission and the glasses' Bluetooth.",
               color = StageAmber,
               fontSize = 15.sp,
           )
@@ -250,7 +250,7 @@ private fun VoiceCommandsRow(ui: CameraUiState, editable: Boolean, onSet: (Boole
       val (text, color) =
           when {
             !ui.includeAudioInStream ->
-                "The glasses mic is off. Turn it on in Camera tools to use voice commands." to
+                "The glasses mic isn't working, so voice commands are off. Check the mic permission and the glasses' Bluetooth." to
                     StageAmber
             !ui.isStreaming -> "Listens once the glasses are live." to Dim
             !ui.voiceListening -> "Opening the glasses mic…" to Dim
@@ -505,7 +505,7 @@ fun StageLockOverlay(ui: CameraUiState, onStop: () -> Unit, modifier: Modifier =
           running -> "Recording"
           // The clock here is only a guide: the times come from the clip either way.
           external && !ui.includeAudioInStream ->
-              "Recording without sound. The glasses mic is off, so this stage can't be timed."
+              "Recording without sound. The glasses mic isn't working, so this stage can't be timed."
           external ->
               "Recording. Listening for the RO's timer beep. " +
                   "If it isn't heard here, your times still come from the video."

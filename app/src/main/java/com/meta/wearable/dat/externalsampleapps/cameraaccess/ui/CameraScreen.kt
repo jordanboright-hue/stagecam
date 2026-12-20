@@ -39,8 +39,6 @@ import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Mic
-import androidx.compose.material.icons.filled.MicOff
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PhotoCamera
@@ -195,7 +193,6 @@ fun CameraScreen(
           onStopPreview = cameraViewModel::stopStreaming,
           onCapturePhoto = cameraViewModel::capturePhoto,
           onToggleRecording = { cameraViewModel.toggleRecording(onRequestRecordAudioPermission) },
-          onToggleMic = cameraViewModel::toggleMic,
           onToggleStage = { cameraViewModel.toggleStage(onRequestRecordAudioPermission) },
           onStageMinus = { cameraViewModel.changeStageNumber(-1) },
           onStagePlus = { cameraViewModel.changeStageNumber(1) },
@@ -543,7 +540,6 @@ private fun BottomBar(
     onStopPreview: () -> Unit,
     onCapturePhoto: () -> Unit,
     onToggleRecording: () -> Unit,
-    onToggleMic: () -> Unit,
     onToggleStage: () -> Unit,
     onStageMinus: () -> Unit,
     onStagePlus: () -> Unit,
@@ -585,7 +581,7 @@ private fun BottomBar(
         )
       }
     } else {
-      // Photo, plain recording, mic and live view are secondary to Stage mode, so they stay out of
+      // Photo, plain recording and live view are secondary to Stage mode, so they stay out of
       // the way until asked for.
       if (showTools) {
         CaptureRow(
@@ -594,7 +590,6 @@ private fun BottomBar(
             onStopPreview = onStopPreview,
             onCapturePhoto = onCapturePhoto,
             onToggleRecording = onToggleRecording,
-            onToggleMic = onToggleMic,
         )
       }
       StagePanel(
@@ -625,7 +620,6 @@ private fun CaptureRow(
     onStopPreview: () -> Unit,
     onCapturePhoto: () -> Unit,
     onToggleRecording: () -> Unit,
-    onToggleMic: () -> Unit,
 ) {
   // previewActive mirrors iOS `previewIsActive`: live, recording, or tearing down. PAUSED is
   // excluded, so while paused the pill reverts to the (inert) start affordance instead of a live
@@ -634,7 +628,6 @@ private fun CaptureRow(
   // Starting the live view also starts a session if there isn't one yet.
   val previewDisabled = if (previewActive) ui.isRecording || ui.isBusy else ui.isBusy
   val captureEnabled = ui.isStreaming
-  val micEnabled = ui.isStreaming && !ui.isRecording
   val recordEnabled = ui.isStreaming || ui.isRecording
 
   Row(
@@ -672,18 +665,6 @@ private fun CaptureRow(
         elapsedSeconds = ui.recordingElapsedSeconds,
         enabled = recordEnabled,
         onClick = onToggleRecording,
-    )
-
-    // Sound-in-video toggle.
-    CircleIconButton(
-        modifier = Modifier.testTag("mic_toggle"),
-        icon = if (ui.includeAudioInStream) Icons.Filled.Mic else Icons.Filled.MicOff,
-        contentDescription =
-            if (ui.includeAudioInStream) stringResource(R.string.mic_on)
-            else stringResource(R.string.mic_off),
-        enabled = micEnabled,
-        tint = if (ui.includeAudioInStream) Color.White else Color.White.copy(alpha = 0.45f),
-        onClick = onToggleMic,
     )
   }
 }

@@ -27,12 +27,14 @@ import androidx.media3.effect.OverlayEffect
 import androidx.media3.effect.StaticOverlaySettings
 import androidx.media3.effect.TextureOverlay
 import androidx.media3.transformer.Composition
+import androidx.media3.transformer.DefaultEncoderFactory
 import androidx.media3.transformer.EditedMediaItem
 import androidx.media3.transformer.Effects
 import androidx.media3.transformer.ExportException
 import androidx.media3.transformer.ExportResult
 import androidx.media3.transformer.ProgressHolder
 import androidx.media3.transformer.Transformer
+import androidx.media3.transformer.VideoEncoderSettings
 import java.io.File
 import kotlin.coroutines.resume
 import kotlin.math.max
@@ -48,6 +50,9 @@ import kotlinx.coroutines.coroutineScope
 @OptIn(UnstableApi::class)
 object SplitsVideoMaker {
   private const val TAG = "StageCam:SplitsVideo"
+  // 8 Mbps: well above what the glasses stream at (well under 1 Mbps), so the overlay copy keeps
+  // the original's detail.
+  private const val SPLITS_VIDEO_BITRATE = 8_000_000
 
   /**
    * Makes the splits copy of [clip] and saves it to the gallery as "<name>_splits.mp4".
@@ -123,6 +128,18 @@ object SplitsVideoMaker {
                 val t =
                     Transformer.Builder(context)
                         .setVideoMimeType(MimeTypes.VIDEO_H264)
+                        // The clip is already compressed once by the glasses. Re-encode at a
+                        // generous bitrate so the copy doesn't lose more detail (the default picks
+                        // a low rate from the frame size).
+                        .setEncoderFactory(
+                            DefaultEncoderFactory.Builder(context)
+                                .setRequestedVideoEncoderSettings(
+                                    VideoEncoderSettings.Builder()
+                                        .setBitrate(SPLITS_VIDEO_BITRATE)
+                                        .build()
+                                )
+                                .build()
+                        )
                         .addListener(listener)
                         .build()
                 transformer = t
