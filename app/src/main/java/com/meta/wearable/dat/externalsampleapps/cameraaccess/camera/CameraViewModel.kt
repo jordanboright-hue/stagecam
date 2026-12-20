@@ -1119,18 +1119,20 @@ class CameraViewModel(
       stillWanted: () -> Boolean = { true },
   ): Job? {
     if (!_uiState.value.isStreaming || _uiState.value.isRecording) return null
+    // Sound is always wanted (there's no mute button), so try the glasses mic again on every
+    // recording even if it failed last time.
+    _uiState.update { it.copy(includeAudioInStream = true) }
     return viewModelScope.launch {
-      // Request the mic permission only when sound-in-video is on; record video-only if it's off or
-      // the user declines. The prompt appears in context on the first record with the mic on.
+      // Record video-only if the user declines the mic permission.
       val includeAudio = _uiState.value.includeAudioInStream && requestRecordAudioPermission()
       if (!_uiState.value.isStreaming || _uiState.value.isRecording || !stillWanted()) return@launch
-      // If the user wanted sound but denied the mic, reflect it so the mic icon doesn't stay "on".
+      // If the user wanted sound but denied the mic, reflect it so the stage panel warns that the mic isn't working.
       if (_uiState.value.includeAudioInStream && !includeAudio) {
         _uiState.update { it.copy(includeAudioInStream = false) }
       }
       videoRecorder.setIncludeAudio(includeAudio)
       val audioEnabled = videoRecorder.startRecording(csdCollector.complete())
-      // Glasses HFP audio may be unavailable even with the mic on; flip the icon off so it doesn't
+      // Glasses HFP audio may be unavailable even with the mic on; flag it so the stage panel doesn't
       // imply audio is being captured.
       if (includeAudio && !audioEnabled) {
         _uiState.update { it.copy(includeAudioInStream = false) }
@@ -1244,22 +1246,6 @@ class CameraViewModel(
           wearablesViewModel.setRecentError(
               getApplication<Application>().getString(R.string.error_recording_save_failed),
           )
-    }
-  }
-
-  fun toggleMic() {
-    if (!_uiState.value.isStreaming || _uiState.value.isRecording) return
-    val enabled = !_uiState.value.includeAudioInStream
-    _uiState.update { it.copy(includeAudioInStream = enabled) }
-    viewModelScope.launch {
-      try {
-        if (enabled) videoRecorder.prewarmGlassesAudio()
-        else videoRecorder.releaseGlassesAudioPrewarm()
-      } catch (e: CancellationException) {
-        throw e
-      } catch (e: Exception) {
-        Log.e(TAG, "toggleMic glasses audio prewarm/release failed", e)
-      }
     }
   }
 

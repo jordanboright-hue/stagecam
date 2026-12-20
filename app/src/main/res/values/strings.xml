@@ -47,8 +47,6 @@
     <string name="record_video" description="Record video content description">Record video</string>
     <string name="stop_recording" description="Stop recording content description">Stop recording</string>
     <string name="capture_photo" description="Capture photo content description">Capture photo</string>
-    <string name="mic_on" description="Microphone on content description">Turn off microphone</string>
-    <string name="mic_off" description="Microphone off content description">Turn on microphone</string>
     <string name="start_session_button" description="Start session button">Connect glasses</string>
     <string name="end_session_button" description="End session button">End session</string>
 
